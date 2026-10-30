@@ -13,7 +13,10 @@ Spec: `.scratch/yuseong-data-catalog/spec.md` — 반드시 먼저 끝까지 읽
 
 - `data_catalog/portals.csv`, `data_catalog/datasets.csv`, `data_catalog/verification.csv`: 컬럼 이름, 순서, 허용값은 `scripts/validate_catalog.py`를 정확히 따른다. 각 컬럼의 의미는 spec 4절에 있다.
 - `scripts/` 아래의 재현용 스크립트: 공공데이터포털 목록을 받아 CSV 행으로 바꾸는 부분은 반드시 스크립트로 작성한다. 예: `scripts/sweep_datagokr.py`. 다른 포털에서 손으로 조사한 내용은 근거 URL을 `verification.csv`에 남기는 것으로 대신한다.
+  - 스크립트는 여러 번 다시 실행될 수 있다(2일차, 제출 직전). 따라서 `datasets.csv`에는 `dataset_id`를 기준으로 **갱신하거나 추가만** 한다. 스크립트가 만들지 않은 행(다른 포털에서 손으로 추가한 행)은 지우지 않는다. `verification.csv`에는 행을 덧붙이기만 한다.
+  - pandas로 CSV를 쓸 때 `http_status`, `row_count` 같은 숫자 컬럼이 `200.0`처럼 출력되지 않도록 모든 컬럼을 문자열로 다룬다(`dtype=str`). 검증 스크립트는 `200.0`을 오류로 판정한다.
 - 이 파일 맨 아래 `## Comments`에 보고서를 덧붙인다. 형식은 아래에 있다.
+- 작업을 시작하면 이 파일 맨 위의 `Status:`를 `claimed`로 바꾼다(`docs/agents/issue-tracker.md`의 관례). 이 파일에서 수정해도 되는 곳은 이 줄과 `## Comments`뿐이다.
 
 ## 절차
 
