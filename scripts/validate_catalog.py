@@ -9,6 +9,7 @@ import re
 import sys
 import tempfile
 from collections import Counter
+from datetime import date
 from pathlib import Path
 
 DATASET_COLS = [
@@ -43,6 +44,8 @@ THIRD_PARTY = {"govapiatlas"}  # 제3자 색인: portals.csv 에는 올리되 �
 SCOPE = {"유성구", "대전시", "전국"}
 ACCESS_METHOD = {"API", "FILE", "WEB"}
 
+_today = date.today()
+STALE_CUTOFF = _today.replace(year=_today.year - 2).isoformat()  # 2년 전 오늘
 DATE = re.compile(r"^\d{4}(-\d{2}(-\d{2})?)?$")
 DATASET_ID = re.compile(r"^[a-z0-9-]+:\S+$")
 TIMESTAMP = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?\+09:00$")
@@ -111,6 +114,11 @@ def validate(catalog_dir):
         for c in ("reference_date", "last_updated"):
             if r[c] != "UNKNOWN" and not DATE.match(r[c]):
                 errors.append(f"{w} {c}={r[c]!r}: YYYY, YYYY-MM, YYYY-MM-DD, UNKNOWN 중 하나")
+        # STALE: 실측 기준일이 있으면 그것으로 판정한다(CONTEXT.md). 'YYYY'만 있으면 그해 1월로 본다.
+        if r["reference_date"] != "UNKNOWN" and DATE.match(r["reference_date"]):
+            expect = "Y" if r["reference_date"] < STALE_CUTOFF else "N"
+            if r["stale"] != expect:
+                errors.append(f"{w} stale={r['stale']}: reference_date={r['reference_date']} 기준 {expect} 이어야 함")
         if r["same_as"] and r["same_as"] not in ids:
             errors.append(f"{w} same_as={r['same_as']!r}: 존재하지 않는 dataset_id")
 
@@ -153,7 +161,8 @@ def selftest():
         "provider_class": "YUSEONG_PROVIDED", "format": "CSV", "spatial_unit": "주소",
         "auth_required": "NONE", "access_status": "DOCS_VERIFIED", "stale": "N",
         "found_via": "LIST_API", "same_as": "", "slot": "1", "notes": "", "last_updated": "2026-08-12"}
-    bad = good | {"dataset_id": "datagokr:1", "format": "csv", "same_as": "datagokr:999", "title": ""}
+    bad = good | {"dataset_id": "datagokr:1", "format": "csv", "same_as": "datagokr:999", "title": "",
+                  "reference_date": "2021"}
     portal = {c: "UNKNOWN" for c in PORTAL_COLS} | {
         "portal_id": "datagokr", "scope": "전국", "access_method": "API;FILE", "auth_required": "DATA_API"}
     verif = {"dataset_id": "datagokr:15006814", "attempted_at": "2026-10-30T19:10:00+09:00",
@@ -171,7 +180,7 @@ def selftest():
         assert validate(t) == [], validate(t)
         write("datasets.csv", DATASET_COLS, [good, bad])
         errs = "\n".join(validate(t))
-        for needle in ("format='csv'", "same_as='datagokr:999'", "title: 빈 값", "시도 기록 없음"):
+        for needle in ("format='csv'", "same_as='datagokr:999'", "title: 빈 값", "시도 기록 없음", "Y 이어야 함"):
             assert needle in errs, (needle, errs)
     print("selftest ok")
 

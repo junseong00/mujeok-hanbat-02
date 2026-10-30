@@ -98,6 +98,11 @@ def main():
         updated=item.get('updated_at') or 'UNKNOWN'
         row={c:'UNKNOWN' for c in DATASET_COLS}
         row.update(dataset_id=did,title=item['title'],category=item['new_category_nm'],provider=item['org_nm'],provider_class='YUSEONG_PROVIDED',portal='datagokr',source_url=item['page_url'],description=str(desc)[:300],format=';'.join(formats),reference_date='UNKNOWN',last_updated=updated,spatial_unit=';'.join(spatial) or 'UNKNOWN',auth_required='DATA_API' if api else 'UNKNOWN',license=lic or 'UNKNOWN',yuseong_filter='전체',access_status=status,stale=('Y' if updated < cutoff else 'N') if updated != 'UNKNOWN' else 'UNKNOWN',same_as=previous.get('same_as',''),found_via='LIST_API'+(';GOVAPIATLAS' if item['id'] in ids else ''),slot=previous.get('slot','1'),notes=previous.get('notes',''),key_columns=';'.join(props) or 'UNKNOWN')
+        # 실측한 값(대표 데이터셋의 기준일·심화 항목)은 재실행해도 지우지 않는다
+        for c in ('reference_date','key_columns','row_count','time_range','quality_notes'):
+            if previous.get(c,'UNKNOWN') != 'UNKNOWN': row[c]=previous[c]
+        basis=row['reference_date'] if row['reference_date'] != 'UNKNOWN' else updated  # 기준일 우선(spec 2절 6번)
+        row['stale']=('Y' if basis < cutoff else 'N') if basis != 'UNKNOWN' else 'UNKNOWN'
         existing[did]=row
         logs.append(dict(dataset_id=did,attempted_at=now(),method='DOCS',result_status=status,http_status=code,user_agent='PROJECT',evidence=url,note=note))
         write('datasets.csv',DATASET_COLS,list(existing.values())); write('verification.csv',VERIFICATION_COLS,logs)
