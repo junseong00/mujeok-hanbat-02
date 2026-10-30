@@ -11,3 +11,4 @@ kosis,국가통계포털,https://kosis.kr/openapi/index/index.jsp,국가데이�
 kma-data,기상자료개방포털,https://data.kma.go.kr/,기상청,전국,FILE;WEB,UNKNOWN,https://data.kma.go.kr/robots.txt HTTP 200; User-agent: Googlebot | User-agent: Googlebot,2026-10-30,
 kma-apihub,기상청 API허브,https://apihub.kma.go.kr/,기상청,전국,API;WEB,KMA_API,https://apihub.kma.go.kr/robots.txt HTTP 200; ,2026-10-30,
 airkorea,에어코리아,https://www.airkorea.or.kr/,한국환경공단,전국,API;WEB,UNKNOWN,https://www.airkorea.or.kr/robots.txt HTTP 404; 확인 불가,2026-10-30,
+djhub,대전 스마트시티 데이터허브,https://challenge.daejeon.go.kr/,대전광역시,대전시,API;FILE;WEB,OTHER,UNKNOWN,2026-10-31,환경변수 DJ_HUB_API. 데이터셋별 OPEN API 신청 필요. 키는 이미 URL 인코딩된 값이라 그대로 붙여야 함. 최신 자료만 제공
