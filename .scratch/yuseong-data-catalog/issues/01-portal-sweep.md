@@ -1,6 +1,6 @@
 # 01. 포털 조사와 기본 메타데이터 카탈로그 작성 (1일차)
 
-Status: ready-for-agent
+Status: resolved
 Type: task
 Assignee: codex 워커 (herdr pane)
 Spec: `.scratch/yuseong-data-catalog/spec.md` — 반드시 먼저 끝까지 읽는다. 용어는 루트 `CONTEXT.md`를 따른다.
@@ -107,3 +107,98 @@ spec 4절의 포털 코드표에 있는 포털마다 `portals.csv`에 한 행씩
 ```
 
 ## Comments
+
+### 보고 (codex, 2026-10-30 19:07 KST)
+- 수행한 것: 필수 문서와 검증 스크립트를 읽고 Status를 claimed로 변경했다. 목록조회 API에서 matchCount 197, 반환 197건 및 분류 허용값을 확인했다.
+- 하지 못한 것: 재현 스크립트와 CSV 작성, 상세 메타데이터 및 포털 조사, 후보 선정과 API 상태 확인을 완료하지 못했다.
+- 확인하지 못한 것: 역할 ②~⑤ 후보, NEED_AUTH 대상, GovAPI Atlas 26개 ID 대조 및 나머지 포털 접근 상태.
+- validate_catalog.py 출력 마지막 10줄:
+  ```text
+  portals=0 datasets=0 verification=0
+    provider_class: {}
+    access_status: {}
+    stale: {}
+    portal: {}
+    slot: {}
+  ERROR portals.csv: 파일 없음
+  ERROR datasets.csv: 파일 없음
+  ERROR verification.csv: 파일 없음
+  3 errors
+  ```
+- 목록조회 API matchCount: 197; YUSEONG_PROVIDED 행 수: 0 (CSV 미작성).
+- 역할 ②~⑤ 후보 표: 미작성; 후보를 확인하지 못했다.
+- NEED_AUTH 목록: 확인하지 못했다.
+- GovAPI Atlas 대조: 수행하지 못했다. 기본 샌드박스에서는 연결 오류가 났으나 승인된 네트워크 접근으로 목록조회는 성공했다.
+
+### 보고 (codex, 2026-10-30 19:23 KST)
+- 수행한 것: 공식 schema.org 응답과 GovAPI Atlas 페이지에 접근하고 목록 수집 스크립트 초안을 작성했다. 스크립트 구문 컴파일은 통과했다.
+- 하지 못한 것: 백그라운드 수집 프로세스가 시작 직후 종료되어 CSV 작성, 197건 상세 조사, 포털 조사 및 후보 조사를 완료하지 못했다. 장시간 작업 실패 후 자동 재시도를 금지한 작업 원칙에 따라 재실행하지 않았다.
+- 확인하지 못한 것: 프로세스 종료 원인(로그가 비어 있음), 스크립트의 실제 수집 동작, 역할 ②~⑤ 후보, NEED_AUTH 및 GovAPI Atlas ID 대조.
+- validate_catalog.py 출력 마지막 10줄:
+  ```text
+  portals=0 datasets=0 verification=0
+    provider_class: {}
+    access_status: {}
+    stale: {}
+    portal: {}
+    slot: {}
+  ERROR portals.csv: 파일 없음
+  ERROR datasets.csv: 파일 없음
+  ERROR verification.csv: 파일 없음
+  3 errors
+  ```
+- 목록조회 API matchCount: 앞선 조회에서 197; YUSEONG_PROVIDED 행 수: 0 (CSV 미작성).
+- 역할 ②~⑤ 후보 표: 확인하지 못했다.
+- NEED_AUTH 목록: 확인하지 못했다.
+- GovAPI Atlas 대조: 페이지 접근은 성공했으나 ID 추출 및 대조는 확인하지 못했다. 백그라운드 프로세스 로그는 빈 파일이며 종료 원인은 확인되지 않았다.
+
+### 보고 (codex, 2026-10-30 19:41 KST)
+- 수행한 것: 유성구 제공 목록 197건과 공식 schema.org 메타데이터 전수 확인, 12개 포털 robots.txt 확인, 역할 ②~⑤ 후보 선정, API 후보 3건 최소 호출, 파일·API 동일 제목 20쌍 연결, 재실행 가능한 목록 수집 스크립트 작성. 데이터 본문은 저장하지 않았다.
+- 하지 못한 것: SGIS 경계 API의 인증된 샘플 조회는 완료하지 못했다. 유성구 게시판 첨부파일과 데이터 본문은 요청대로 받지 않았다.
+- 확인하지 못한 것: SGIS 인증 토큰 발급 가능 여부 및 HTTP 500 원인, 파일 후보의 로그인 필요 여부, SGIS 경계의 실제 품질. 표준데이터 목록은 확인했지만 표준데이터 15012892의 schema.org가 존재하지 않는다고 응답하여 후보에 올리지 않았다.
+- validate_catalog.py 출력 마지막 10줄:
+  ```text
+  portals=12 datasets=200 verification=203
+    provider_class: {'YUSEONG_PROVIDED': 197, 'YUSEONG_EXTRACTED': 3}
+    access_status: {'DOCS_VERIFIED': 197, 'SAMPLE_OK': 2, 'FAILED': 1}
+    stale: {'N': 172, 'Y': 27, 'UNKNOWN': 1}
+    portal: {'datagokr': 199, 'sgis': 1}
+    slot: {'1': 197, '5': 5, '4': 5, '2': 4, '3': 5}
+  0 errors
+  ```
+- 목록조회 API matchCount: 197; datagokr YUSEONG_PROVIDED 행 수: 197.
+- 역할 ②~⑤ 후보 표:
+
+| dataset_id | title | 역할 | 고른 이유 | spatial_unit | auth_required | stale | access_status |
+|---|---|---|---|---|---|---|---|
+| datagokr:15023415 | 대전광역시_유성구_버스 정류장정보 | 5 | 마을버스 정류장 좌표와 노선 | 좌표 | UNKNOWN | N | DOCS_VERIFIED |
+| datagokr:15080486 | 대전광역시 유성구_대기배출사업장 | 4 | 대기배출 사업장의 좌표와 행정동 코드 | 주소;좌표;행정동;법정동 | UNKNOWN | N | DOCS_VERIFIED |
+| datagokr:15097270 | 대전광역시 유성구_소상공인 신규 이탈 사업체 데이터 | 5 | 신규·이탈 사업체와 좌표 | 시도;시군구;행정동;법정동;좌표 | UNKNOWN | N | DOCS_VERIFIED |
+| datagokr:15098232 | 대전광역시 유성구_법정동별 일평균 유동인구 데이터 | 5 | 법정동 코드별 유동인구 | 법정동 | UNKNOWN | N | DOCS_VERIFIED |
+| datagokr:15108898 | 대전광역시 유성구_행정동별 성연령별 주민등록 인구 현황 | 2 | 행정동·성별·연령별 인구 | 행정동;시군구 | UNKNOWN | N | DOCS_VERIFIED |
+| datagokr:15108901 | 대전광역시 유성구_주민등록 인구 현황 | 2 | 행정동·법정동별 주민등록 인구 | 행정동;법정동;시군구 | UNKNOWN | N | DOCS_VERIFIED |
+| datagokr:15108916 | 대전광역시 유성구_어린이 인구수 대비 동별 어린이 피해 교통사고 비율 | 3 | 행정동별 어린이 피해 교통사고 | 행정동;법정동;시군구 | UNKNOWN | N | DOCS_VERIFIED |
+| datagokr:15108917 | 대전광역시 유성구_성별 체류자격별 외국인 등록현황 | 3 | 행정동별 체류자격·성별 외국인 | 행정동;시군구 | UNKNOWN | N | DOCS_VERIFIED |
+| datagokr:15108923 | 대전광역시 유성구_국적별 성별 외국인 등록현황 | 3 | 행정동별 국적·성별 외국인 | 행정동;시군구 | UNKNOWN | N | DOCS_VERIFIED |
+| datagokr:15108926 | 대전광역시 유성구_측정소별 대기질 현황 | 4 | 측정소별 대기오염 농도 | 시도;지점 | UNKNOWN | N | DOCS_VERIFIED |
+| datagokr:15108936 | 대전광역시 유성구_월간 대기질 측정소별 평균 현황 | 4 | 측정소별 월간 대기질 | 지점 | UNKNOWN | N | DOCS_VERIFIED |
+| datagokr:15108946 | 대전광역시 유성구_대기질 측정소 현황 | 4 | 측정소 위치·좌표·행정동 | 주소;좌표;행정동;법정동;시군구 | UNKNOWN | N | DOCS_VERIFIED |
+| datagokr:15137648 | 대전광역시 유성구_노인요양기관 | 3 | 노인요양기관의 주소와 행정동 | 주소;행정동;법정동 | UNKNOWN | N | DOCS_VERIFIED |
+| datagokr:15139377 | 대전광역시 유성구_행정동별 일평균 유동인구 데이터 | 5 | 행정동별 월간 유동인구 | 행정동 | UNKNOWN | N | DOCS_VERIFIED |
+| datagokr:15154811 | 대전광역시 유성구_노인 및 장애인 복지시설 현황 | 3 | 노인·장애인 시설 위치와 좌표 | 주소;좌표;행정동;법정동 | UNKNOWN | N | DOCS_VERIFIED |
+| datagokr:3069789 | 대전광역시 유성구_인구통계 현황 | 2 | 행정동·법정동 인구 통계 | 행정동;법정동;시군구;시도 | UNKNOWN | N | DOCS_VERIFIED |
+| datagokr:15012005 | 소상공인시장진흥공단_상가(상권)정보_API | 5 | 전국 상권 업소 좌표와 행정구역 코드 | 시도;시군구;행정동;법정동;좌표;주소 | DATA_API | N | SAMPLE_OK |
+| datagokr:15073861 | 한국환경공단_에어코리아_대기오염정보 | 4 | 시도·측정소별 실시간 대기질 | 시도;지점 | DATA_API | N | SAMPLE_OK |
+| sgis:boundary-hadmarea | 행정구역경계 | 2 | 행정동 경계와 행정구역 코드 | 시도;시군구;행정동 | SGIS_API | UNKNOWN | FAILED |
+
+- NEED_AUTH 목록: 없음. 공공데이터포털 API 후보 15012005와 15073861은 모두 SAMPLE_OK (결과 코드 00; 각각 전체 552422건, 15건). 상가정보는 공식 예시 지역 서울로 최소 호출했다.
+- GovAPI Atlas: 공식 데이터 상세 링크의 26개 ID 모두 목록조회 오픈API 26개와 일치. 미대조 없음. 페이지 전체 숫자 추출 시 목록조회 API 자체 ID 15077093이 추가로 잡혀, 실제 항목의 공공데이터포털 링크만 추출하도록 수정했다.
+- 그 밖의 이상 사항: SGIS 경계는 accessToken 없이 한 번 호출해 HTTP 500, 결과 코드 UNKNOWN, FAILED로 기록했다. 토큰 발급에는 별도 인증정보 확인이 필요하며 HTTP 500의 원인은 확인되지 않았다. 파일의 로그인 필요 여부는 공식 메타데이터만으로 판단하지 못해 UNKNOWN으로 두었다. 유성구 robots.txt의 /bbs/ 제한은 Yeti·Daum·Daumoa·Googlebot에 적용되며 User-agent: * 규칙은 없다.
+
+### 검토 (메인 세션, 2026-10-30 19:50 KST)
+- validate_catalog.py 직접 실행: 0 errors (portals 12, datasets 200, verification 203).
+- matchCount 재조회 197 = YUSEONG_PROVIDED(datagokr) 197행.
+- 역할 ②~⑤ 후보 19개 전수 확인: 공식 페이지·schema.org 응답 200, 데이터명 일치. spatial_unit 판단은 모두 공식 컬럼 목록(variableMeasured) 또는 공식 설명의 항목 나열로 뒷받침됨.
+- 키 유출 검사(data_catalog, scripts, .scratch, /tmp/yuseong*): 4개 키 모두 미검출. evidence URL의 키는 `***`로 가려져 있음.
+- 남은 공백: 공공데이터포털 밖의 포털(KOSIS, 기상청, 타슈, 오픈랩, 대전 통계, 유성구 데이터포털, 유성구 통계연보·분기별 통계)은 portals.csv 행만 있고 데이터셋 행이 없음. 역할 후보가 유성구 제공 데이터로 먼저 채워졌기 때문이며, 완료 기준 위반은 아님.
+- 판정: 1일차 완료 기준 통과. Status를 resolved로 변경.
