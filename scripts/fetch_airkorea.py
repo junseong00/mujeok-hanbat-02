@@ -1,7 +1,7 @@
 """에어코리아 API로 측정소 좌표와 최근 측정값을 받아 data/samples/airkorea/ 에 JSON 으로 저장한다.
 
 - 측정소 목록·좌표: 15073877 측정소정보 getMsrstnList (addr=대전, 세종)
-- 최근 1개월 시간별 측정값: 15073861 대기오염정보 getMsrstnAcctoRltmMesureDnsty (dataTerm=MONTH)
+- 시간별 측정값: 15073861 대기오염정보 getMsrstnAcctoRltmMesureDnsty (ver=1.3: pm25Grade1h 1시간 등급 포함)
 결과는 verification.csv 에 API_CALL 로 남긴다. 키는 출력·기록하지 않는다.
 사용법: .venv/bin/python -I scripts/fetch_airkorea.py [측정소명 ...]   (기본: 유성구 5곳 + 서구 정림동·월평동)
 """
@@ -59,10 +59,18 @@ def call(dataset_id, path, params, out_name):
 
 
 if __name__ == "__main__":
+    # 사용법 추가: --term 3MONTH --all  → 대전·세종 전체 측정소의 3개월 시간별 자료(대표 반경 분석용)
+    args = sys.argv[1:]
+    term = args[args.index("--term") + 1] if "--term" in args else "MONTH"
+    names = [a for i, a in enumerate(args) if not a.startswith("--") and (i == 0 or args[i - 1] != "--term")]
+    stations = []
     for addr in ("대전", "세종"):
-        call("datagokr:15073877", "MsrstnInfoInqireSvc/getMsrstnList",
-             {"numOfRows": 100, "pageNo": 1, "addr": addr}, f"stations_{addr}.json")
-    for name in sys.argv[1:] or DEFAULT_STATIONS:
-        call("datagokr:15073861", "ArpltnInforInqireSvc/getMsrstnAcctoRltmMesureDnsty",
-             {"numOfRows": 1000, "pageNo": 1, "stationName": name, "dataTerm": "MONTH", "ver": "1.0"},
-             f"month_{name}.json")
+        body = call("datagokr:15073877", "MsrstnInfoInqireSvc/getMsrstnList",
+                    {"numOfRows": 100, "pageNo": 1, "addr": addr}, f"stations_{addr}.json")
+        stations += [it["stationName"] for it in (body or {}).get("items", [])]
+    for name in (stations if "--all" in args else names or DEFAULT_STATIONS):
+        body = call("datagokr:15073861", "ArpltnInforInqireSvc/getMsrstnAcctoRltmMesureDnsty",
+                    {"numOfRows": 3000, "pageNo": 1, "stationName": name, "dataTerm": term, "ver": "1.3"},
+                    f"{term.lower()}_{name}.json")
+        if body and len(body["items"]) < body["totalCount"]:
+            print(f"경고: {name} {len(body['items'])}/{body['totalCount']}건만 수신(페이지 제한)", flush=True)
