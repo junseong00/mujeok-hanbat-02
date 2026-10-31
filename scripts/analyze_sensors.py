@@ -195,7 +195,13 @@ def main():
                        for c in ("초등학교", "복지시설", "배출사업장")])
     dong = pd.DataFrame(rows, columns=["행정동", "2022 목록", "API 등록", "보고", "실효", "무보고", "0 고착",
                                        "초등학교", "복지시설", "배출사업장"]).sort_values("실효")
-    L += ["## 4. 행정동별 명목 대 실효", "", md_table(dong), ""]
+    L += ["## 4. 행정동별 명목 대 실효", "",
+          "2022 목록과 API는 기기 단위로 연결되지 않는다. 두 열은 서로 다른 시점의 독립된 대수이고, 같은 기기인지 확인할 수 없다.", "",
+          md_table(dong), ""]
+    low = dong.loc[dong["실효"] <= 1, "행정동"].tolist()
+    fac = pts[pts["dong"].isin(low) & pts["type"].isin(["초등학교", "복지시설"])].sort_values(["dong", "type"])
+    L += [f"**실효 측정기가 1대 이하인 동의 취약시설 ({', '.join(low)})**", "",
+          md_table(fac[["dong", "type", "name"]].rename(columns={"dong": "행정동", "type": "유형", "name": "시설명"})), ""]
 
     # 5. 공간 군집 검정
     rows = []
