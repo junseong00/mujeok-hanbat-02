@@ -3,7 +3,7 @@
 판정 규칙과 집계 방식은 .scratch/yuseong-data-catalog/spec.md 10절에 분석 전에 고정했다.
 입력(data/samples): djhub/snapshots/*.json(5분 단면), 15111379(2022 목록), airkorea/month_*.json,
   대상 지점은 analyze_coverage.load_points() 를 그대로 쓴다.
-출력: docs/generated/sensors.md
+출력: docs/generated/sensors.md, docs/figures/fig1~3_*.png
 사용법: .venv/bin/python -I scripts/analyze_sensors.py [--until YYYYmmdd_HHMM]   (--selftest: 판정·검정 함수 점검)
 """
 import datetime as dt
@@ -20,6 +20,7 @@ import analyze_coverage as ac  # noqa: E402
 ROOT = Path(__file__).resolve().parent.parent
 S = ROOT / "data" / "samples"
 OUT_MD = ROOT / "docs" / "generated" / "sensors.md"
+FIG = ROOT / "docs" / "figures"
 YUSEONG = ("온천1동", "온천2동", "노은1동", "노은2동", "노은3동", "신성동", "전민동",
            "구즉동", "관평동", "원신흥동", "상대동", "진잠동", "학하동")
 FLAGS = ("무보고", "저보고", "간헐", "0 고착", "이상값")
@@ -136,6 +137,102 @@ def load_station(name):
     return df.drop_duplicates("hour").set_index("hour")[["pm25Value", "pm10Value"]]
 
 
+# ---------- 그림 (dataviz 기본 팔레트, 밝은 배경) ----------
+INK, INK2, GRID, SURF, NEUTRAL = "#0b0b0b", "#52514e", "#e4e3de", "#fcfcfb", "#c9c8c2"
+SERIES = ("#2a78d6", "#eb6834", "#1baf7a", "#eda100")  # 범주형 1~4번, validate_palette.js 통과
+
+
+def plot_all(ys, dong, gp):
+    n_eff_gp = int((~ys.loc[ys["dong"] == "관평동", "이상 의심"]).sum())
+    _, plt = ac.setup_plt()
+    plt.rcParams.update({"axes.edgecolor": GRID, "axes.labelcolor": INK2, "xtick.color": INK2,
+                         "ytick.color": INK2, "text.color": INK, "figure.facecolor": SURF,
+                         "axes.facecolor": SURF, "font.size": 10})
+
+    # 그림 1. 퍼널: API 등록 → 보고 → 실효
+    rep = ys[~ys["무보고"]]
+    stages = [("데이터허브 API 등록", len(ys)), ("수집 기간에 1회 이상 보고", len(rep)), ("실효 (이상 의심 아님)", int((~ys["이상 의심"]).sum()))]
+    drops = [f"무보고 {int(ys['무보고'].sum())}대",
+             f"보고했지만 이상 의심 {int(rep['이상 의심'].sum())}대 (0 고착 {int(rep['0 고착'].sum())}, 간헐 {int(rep['간헐'].sum())}, "
+             f"저보고 {int(rep['저보고'].sum())})"]
+    fig, ax = plt.subplots(figsize=(6.3, 2.6))
+    y = list(range(len(stages)))[::-1]
+    ax.barh(y, [v for _, v in stages], color=SERIES[0], height=0.5)
+    for yi, (name, v) in zip(y, stages):
+        ax.text(v + 1.5, yi, f"{v}대", va="center", color=INK, fontweight="bold")
+    for yi, txt in zip(y[1:], drops):
+        ax.text(1.5, yi + 0.5, f"− {txt}", va="center", color=INK2, fontsize=8.5)
+    ax.set_yticks(y, [n for n, _ in stages])
+    ax.set_xlim(0, len(ys) * 1.15)
+    ax.set_xlabel("유성구 스마트시티 측정기 수")
+    ax.grid(axis="x", color=GRID, lw=0.6)
+    ax.set_axisbelow(True)
+    for sp in ("top", "right"):
+        ax.spines[sp].set_visible(False)
+    ax.set_title("그림 1. 유성구 스마트시티 측정기의 보고·실효 단계", loc="left", fontsize=11)
+    fig.tight_layout()
+    fig.savefig(FIG / "fig1_funnel.png", dpi=300)
+    plt.close(fig)
+
+    # 그림 2. 관평동: 국가측정소 대 측정기 (단위가 같아 한 축)
+    if gp is not None and len(gp):
+        fig, ax = plt.subplots(figsize=(6.3, 3.2))
+        x = gp.index
+        lines = [("국가측정소 PM2.5", gp["측정소 PM2.5"], SERIES[0], "-", "o"),
+                 (f"실효 측정기 PM2.5 ({n_eff_gp}대)", gp["실효 측정기 PM2.5"], SERIES[1], "-", "s"),
+                 ("0 고착 측정기 PM10", gp["0 고착 측정기 PM10"], SERIES[2], "--", "^"),
+                 ("0 고착 측정기 PM2.5", gp["0 고착 측정기 PM2.5"], SERIES[3], ":", "D")]
+        ends = []
+        for name, v, c, ls, mk in lines:
+            ax.plot(x, v, color=c, ls=ls, lw=2, marker=mk, ms=3.5, label=name, clip_on=False)
+            ends.append([float(v.iloc[-1]), name])
+        ends.sort()
+        for i in range(1, len(ends)):  # 끝 라벨이 겹치지 않게 최소 간격(µg/m³)만큼 벌린다
+            ends[i][0] = max(ends[i][0], ends[i - 1][0] + 3)
+        for yv, name in ends:
+            ax.annotate(name, (x[-1], yv), xytext=(6, 0), textcoords="offset points",
+                        va="center", fontsize=8, color=INK2, annotation_clip=False)
+        ax.set_ylabel("µg/m³")
+        ax.set_ylim(bottom=0)
+        ax.grid(axis="y", color=GRID, lw=0.6)
+        for sp in ("top", "right"):
+            ax.spines[sp].set_visible(False)
+        import matplotlib.dates as mdates
+        ax.xaxis.set_major_formatter(mdates.DateFormatter("%m/%d %H시"))
+        ax.xaxis.set_major_locator(mdates.HourLocator(byhour=range(0, 24, 6)))
+        ax.legend(frameon=False, fontsize=8, ncol=2, loc="upper right")
+        ax.set_title("그림 2. 관평동: 국가측정소와 같은 시간에도 0 고착 측정기는 PM2.5=0", loc="left", fontsize=11)
+        fig.subplots_adjust(left=0.09, right=0.8, top=0.88, bottom=0.14)
+        fig.savefig(FIG / "fig2_gwanpyeong.png", dpi=300)
+        plt.close(fig)
+
+    # 그림 3. 행정동별 API 등록 대수 안의 실효 대수
+    d = dong.assign(share=dong["실효"] / dong["API 등록"]).sort_values(["share", "실효"], ascending=False)
+    fig, ax = plt.subplots(figsize=(6.3, 4.6))
+    y = range(len(d))[::-1]
+    ax.barh(list(y), d["API 등록"], color=NEUTRAL, height=0.6, label="API 등록")
+    ax.barh(list(y), d["실효"], color=SERIES[0], height=0.6, label="실효 (이상 의심 아님)")
+    xmax = d["API 등록"].max()
+    for yi, r in zip(y, d.itertuples(index=False)):
+        ax.text(r[2] + 0.4, yi, f"{r[4]}/{r[2]}", va="center", fontsize=8.5, color=INK)
+        ax.text(xmax * 1.12, yi, f"초등 {r[7]} · 복지 {r[8]}", va="center", fontsize=8.5, color=INK2)
+    ax.text(xmax * 1.12, len(d) - 0.3, "취약시설", fontsize=8.5, color=INK2, fontweight="bold")
+    ax.set_yticks(list(y), d["행정동"])
+    ax.set_xlim(0, xmax * 1.5)
+    ax.set_xticks(range(0, int(xmax) + 5, 5))
+    ax.spines["bottom"].set_bounds(0, xmax + 3)
+    ax.set_xlabel("측정기 수", x=xmax / (xmax * 1.5) / 2 + 0.05)
+    ax.grid(axis="x", color=GRID, lw=0.6)
+    ax.set_axisbelow(True)
+    for sp in ("top", "right"):
+        ax.spines[sp].set_visible(False)
+    ax.legend(frameon=False, fontsize=8.5, loc="lower right", bbox_to_anchor=(0.72, 0.02))
+    ax.set_title("그림 3. 행정동별 실효 측정기 수와 취약시설", loc="left", fontsize=11)
+    fig.tight_layout()
+    fig.savefig(FIG / "fig3_dong.png", dpi=300)
+    plt.close(fig)
+
+
 # ---------- 출력 ----------
 def md_table(df):
     cols = list(df.columns)
@@ -230,6 +327,7 @@ def main(until=None):
     uniq = uniq.join(out[["0 고착", "이상 의심"]], on="rid")
     L += ["## 6. 국가측정소 인접 비교", "",
           "측정소 이름과 API 행정동 이름이 같은 곳만 비교한다(spec 10.9). 측정기 값은 해당 1시간 측정값의 측정기별 평균을 다시 중앙값으로 묶었다.", ""]
+    series = {}
     for st_name, d in STATION_DONG.items():
         try:
             stn = load_station(st_name)
@@ -246,10 +344,12 @@ def main(until=None):
                            "0 고착 측정기 PM10": med(u["0 고착"], "pm10")})
         tb = tb[tb.index.isin(u["hour"].unique())].dropna(subset=["측정소 PM2.5"])
         n_eff, n_zero = int((~ys.loc[ys["dong"] == d, "이상 의심"]).sum()), int(ys.loc[ys["dong"] == d, "0 고착"].sum())
+        series[st_name] = tb
         L += [f"**{st_name} 측정소 ↔ {d} (실효 {n_eff}대, 0 고착 {n_zero}대, 비교 {len(tb)}시간)**", "",
               md_table(tb.round(1).reset_index(names="시각(끝)").assign(**{"시각(끝)": lambda x: x["시각(끝)"].dt.strftime("%m-%d %H시")})),
               ""]
     OUT_MD.parent.mkdir(parents=True, exist_ok=True)
+    plot_all(ys, dong, series.get("관평동"))
     OUT_MD.write_text("\n".join(L) + "\n", encoding="utf-8")
     print(f"wrote {OUT_MD.relative_to(ROOT)}: 유성구 퍼널 {fy}, 대전 퍼널 {fa}")
 
