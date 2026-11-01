@@ -349,8 +349,25 @@ def main(until=None):
           md_table(dong), ""]
     low = dong.loc[dong["실효"] <= 1, "행정동"].tolist()
     fac = pts[pts["dong"].isin(low) & pts["type"].isin(["초등학교", "복지시설"])].sort_values(["dong", "type"])
-    L += [f"**실효 측정기가 1대 이하인 동의 취약시설 ({', '.join(low)})**", "",
-          md_table(fac[["dong", "type", "name"]].rename(columns={"dong": "행정동", "type": "유형", "name": "시설명"})), ""]
+    # 대체 정보원 지정표: 시설마다 가장 가까운 국가측정소(대전·세종 21곳)와 거리
+    st = []
+    for f in sorted((S / "airkorea").glob("stations_*.json")):
+        for it in json.loads(f.read_text())["items"]:
+            gu = next((w for w in it["addr"].split()[1:3] if w.endswith("구")), it["addr"].split()[0])
+            st.append((it["stationName"], float(it["dmX"]), float(it["dmY"]), gu))  # dmX 위도, dmY 경도
+    near = [min(((ac.haversine(r.lat, r.lon, la, lo), nm, gu) for nm, la, lo, gu in st)) for r in fac.itertuples()]
+    fac = fac.assign(station=[n for _, n, _ in near], km=[round(d, 2) for d, _, _ in near],
+                     outside=["예" if g != "유성구" else "" for _, _, g in near]).sort_values(["dong", "km"])
+    L += [f"**대체 정보원 지정표: 실효 측정기가 1대 이하인 동의 취약시설 ({', '.join(low)})**", "",
+          "가장 가까운 국가측정소(에어코리아 측정소정보 좌표)까지의 직선거리. 학교의 행정동은 인접 사업체 좌표로 추정한 값이다.", "",
+          md_table(fac[["dong", "type", "name", "station", "km", "outside"]].rename(columns={
+              "dong": "행정동", "type": "유형", "name": "시설명", "station": "가장 가까운 측정소", "km": "거리(km)",
+              "outside": "유성구 밖 측정소"})), ""]
+    for d in low:
+        g = fac[fac["dong"] == d]
+        L += [f"- {d}: {len(g)}곳, 거리 {g['km'].min():.2f}~{g['km'].max():.2f}km, 1.5km 이내 {int((g['km'] <= 1.5).sum())}곳, "
+              f"유성구 밖 측정소가 가장 가까운 곳 {int((g['outside'] == '예').sum())}곳"]
+    L += [""]
 
     # 5. 공간 군집 검정
     rows = []
