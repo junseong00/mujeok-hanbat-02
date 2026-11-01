@@ -169,7 +169,9 @@ SERIES = ("#2a78d6", "#eb6834", "#1baf7a", "#eda100")  # 범주형 1~4번, valid
 
 
 def plot_all(ys, dong, gp):
-    n_eff_gp = int((~ys.loc[ys["dong"] == "관평동", "이상 의심"]).sum())
+    g_ = ys[ys["dong"] == "관평동"]
+    n_eff_gp = int((~g_["이상 의심"]).sum())
+    n_zero_gp = int((g_["0 고착"] & ~g_["무보고"]).sum())  # 수집 기간에 보고한 0 고착 측정기
     _, plt = ac.setup_plt()
     plt.rcParams.update({"axes.edgecolor": GRID, "axes.labelcolor": INK2, "xtick.color": INK2,
                          "ytick.color": INK2, "text.color": INK, "figure.facecolor": SURF,
@@ -206,16 +208,16 @@ def plot_all(ys, dong, gp):
 
     # 그림 2. 관평동: 국가측정소 대 측정기 (단위가 같아 한 축)
     if gp is not None and len(gp):
-        fig, ax = plt.subplots(figsize=(6.3, 3.2))
+        fig, ax = plt.subplots(figsize=(6.3, 3.8))
         x = gp.index
         lines = [("국가측정소 PM2.5", gp["측정소 PM2.5"], SERIES[0], "-", "o"),
                  (f"실효 측정기 PM2.5 ({n_eff_gp}대)", gp["실효 측정기 PM2.5"], SERIES[1], "-", "s"),
-                 ("0 고착 측정기 PM10", gp["0 고착 측정기 PM10"], SERIES[2], "--", "^"),
-                 ("0 고착 측정기 PM2.5", gp["0 고착 측정기 PM2.5"], SERIES[3], ":", "D")]
+                 (f"0 고착 측정기 PM10 ({n_zero_gp}대 중앙값)", gp["0 고착 측정기 PM10"], SERIES[2], "--", "^"),
+                 (f"0 고착 측정기 PM2.5 ({n_zero_gp}대 중앙값)", gp["0 고착 측정기 PM2.5"], SERIES[3], ":", "D")]
         ends = []
         for name, v, c, ls, mk in lines:
             ax.plot(x, v, color=c, ls=ls, lw=2, marker=mk, ms=3.5, label=name, clip_on=False)
-            ends.append([float(v.iloc[-1]), name])
+            ends.append([float(v.iloc[-1]), name.split(" (")[0]])  # 끝 라벨은 짧게, 대수는 범례에
         ends.sort()
         for i in range(1, len(ends)):  # 끝 라벨이 겹치지 않게 최소 간격(µg/m³)만큼 벌린다
             ends[i][0] = max(ends[i][0], ends[i - 1][0] + 3)
@@ -223,16 +225,16 @@ def plot_all(ys, dong, gp):
             ax.annotate(name, (x[-1], yv), xytext=(6, 0), textcoords="offset points",
                         va="center", fontsize=8, color=INK2, annotation_clip=False)
         ax.set_ylabel("µg/m³")
-        ax.set_ylim(bottom=0)
+        ax.set_ylim(bottom=-2)  # 0에 붙은 선이 x축에 묻히지 않게
         ax.grid(axis="y", color=GRID, lw=0.6)
         for sp in ("top", "right"):
             ax.spines[sp].set_visible(False)
         import matplotlib.dates as mdates
         ax.xaxis.set_major_formatter(mdates.DateFormatter("%m/%d %H시"))
         ax.xaxis.set_major_locator(mdates.HourLocator(byhour=range(0, 24, 6)))
-        ax.legend(frameon=False, fontsize=8, ncol=2, loc="upper right")
+        ax.legend(frameon=False, fontsize=8, ncol=2, loc="upper center", bbox_to_anchor=(0.5, -0.12))
         ax.set_title("그림 2. 관평동: 국가측정소와 같은 시간에도 0 고착 측정기는 PM2.5=0", loc="left", fontsize=11)
-        fig.subplots_adjust(left=0.09, right=0.8, top=0.88, bottom=0.14)
+        fig.subplots_adjust(left=0.09, right=0.76, top=0.9, bottom=0.25)
         fig.savefig(FIG / "fig2_gwanpyeong.png", dpi=300)
         plt.close(fig)
 
