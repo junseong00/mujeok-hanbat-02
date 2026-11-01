@@ -26,6 +26,7 @@ YUSEONG = ("온천1동", "온천2동", "노은1동", "노은2동", "노은3동",
 FLAGS = ("무보고", "저보고", "간헐", "0 고착", "이상값")
 STATION_DONG = {"관평동": "관평동", "상대동(대전)": "상대동"}  # 측정소 이름 = API 행정동 이름인 경우만(spec 10.9)
 N_PERM = 10_000
+SILENCE_MIN = 30  # 간헐 판정: 허브 정상 구간에서 측정시각이 이만큼(분) 연속으로 바뀌지 않음
 MAX_GAP_MIN = 15  # 수집기 간격: 정상 5분, 연속 실패 시 15분(spec 10.11)
 TFMT = "%Y-%m-%d %H:%M:%S"  # API 측정시각 형식
 
@@ -40,6 +41,16 @@ def classify(long):
     hub_ok = changed.any(axis=1)  # 허브 전체가 멈춘 간격은 분모에서 뺀다
     valid = hub_ok & ~gap
     rate = changed[valid].sum() / valid.sum()
+    # 최장 연속 무갱신(분): 허브 정지 간격은 건너뛰고(누적 유지), 수집 공백 간격에서는 0으로 되돌린다
+    dur = (stamps.diff().dt.total_seconds() / 60).iloc[1:].to_numpy()
+    ch, run = changed.to_numpy(), np.zeros(changed.shape[1])
+    silence = run.copy()
+    for i in range(len(dur)):
+        if gap.iloc[i]:
+            run[:] = 0
+        elif hub_ok.iloc[i]:
+            run = np.where(ch[i], 0, run + dur[i])
+            silence = np.maximum(silence, run)
 
     # 같은 측정값이 단면마다 반복되므로 (rid, 측정시각)으로 중복 제거, 처음 관찰한 단면 시각을 남긴다
     uniq = long.sort_values("snap").drop_duplicates(["rid", "date"])
@@ -51,10 +62,14 @@ def classify(long):
 
     last = long[long["snap"] == long["snap"].max()].set_index("rid")
     out = pd.DataFrame({"dong": last["dong"], "status": last["status"], "last_date": last["date"],
-                        "rate": rate, "zero_frac": zfrac})
+                        "rate": rate, "zero_frac": zfrac,
+                        "max_silence": pd.Series(silence, index=changed.columns)})
     out["무보고"] = out["rate"] == 0
     out["저보고"] = (out["rate"] > 0) & (out["rate"] < 0.5)
-    out["간헐"] = (out["rate"] >= 0.5) & (out["rate"] < 0.95)
+    # 간헐: 사전 고정 규칙(보고율 95% 미만)에서 변경(spec 10.12). 측정기 갱신 간격이 1.8~11분으로 불규칙해서
+    # 5분 수집으로는 정상 측정기도 보고율이 95~100%에 걸치므로, 30분 이상 연속 무갱신으로 판정한다
+    out["간헐"] = (out["rate"] >= 0.5) & (out["max_silence"] >= SILENCE_MIN)
+    out["간헐(95% 규칙)"] = (out["rate"] >= 0.5) & (out["rate"] < 0.95)
     out["0 고착"] = out["zero_frac"].fillna(0) >= 0.95
     out["이상값"] = bad.groupby(uniq["rid"]).any().reindex(out.index, fill_value=False)
     out["이상 의심"] = out[list(FLAGS)].any(axis=1)
@@ -83,7 +98,7 @@ def selftest():
     # 단면 0~3. 단면 2는 허브 전체 정지(아무도 갱신 안 됨)
     dates = {"A": ["10:00", "10:05", "10:05", "10:10"],  # 정상: 허브 갱신 간격 2개 모두 보고
              "B": ["09:00", "09:00", "09:00", "09:00"],  # 무보고
-             "C": ["10:00", "10:00", "10:00", "10:10"],  # 갱신 간격 2개 중 1개만 보고 → 간헐(50%)
+             "C": ["10:00", "10:00", "10:00", "10:10"],  # 갱신 간격 2개 중 1개만 보고(50%), 끊김 5분 → 간헐 아님
              "D": ["10:00", "10:05", "10:05", "10:10"],  # 0 고착
              "E": ["10:00", "10:05", "10:05", "2059-01-01 00:00:00"]}  # 이상값(미래)
     for i in range(4):
@@ -94,7 +109,8 @@ def selftest():
     out, ok, stalled, gaps = classify(pd.DataFrame(rows))
     assert (ok, stalled, gaps) == (2, 1, 0), (ok, stalled, gaps)
     assert out.loc["A", "rate"] == 1 and not out.loc["A", "이상 의심"]
-    assert out.loc["B", "무보고"] and out.loc["C", "간헐"] and out.loc["C", "rate"] == 0.5
+    assert out.loc["B", "무보고"] and not out.loc["C", "간헐"] and out.loc["C", "rate"] == 0.5
+    assert out.loc["C", "간헐(95% 규칙)"]
     assert out.loc["D", "0 고착"] and out.loc["E", "이상값"] and not out.loc["E", "무보고"]
     # 같은 동 3대가 모두 판정 → 쌍 3개, 흩어진 경우보다 p가 작아야 한다
     obs, p = cluster_test(["x"] * 3 + ["y"] * 3 + ["z"] * 3, [1, 1, 1, 0, 0, 0, 0, 0, 0], n_perm=2000)
@@ -106,6 +122,16 @@ def selftest():
                                                         ("B", ("10:00", "10:00", "10:40")[i]))]
     out, ok, stalled, gaps = classify(pd.DataFrame(g))
     assert (ok, stalled, gaps) == (1, 0, 1) and out.loc["A", "rate"] == 1 and out.loc["B", "rate"] == 0
+    # 30분 연속 무갱신이면 간헐(F), 25분이면 아님(G). 20단면, 5분 간격
+    h = []
+    for i in range(20):
+        for r, (a, b) in (("A", (99, 99)), ("F", (5, 10)), ("G", (5, 9))):  # A는 매번 갱신(허브 정상 유지)
+            k = a - 1 if a <= i <= b else i  # 단면 a..b 동안 측정시각이 단면 a-1 값에 머문다
+            h.append(dict(snap=i, stamp=st + pd.Timedelta(minutes=5 * i), rid=r,
+                          date=f"2026-10-31 {10 + k // 12:02d}:{k % 12 * 5:02d}:00", pm25=10, pm10=20, status=0, dong="가"))
+    out, *_ = classify(pd.DataFrame(h))
+    assert out.loc["F", "max_silence"] == 30 and out.loc["F", "간헐"], out.loc["F"].to_dict()
+    assert out.loc["G", "max_silence"] == 25 and not out.loc["G", "간헐"], out.loc["G"].to_dict()
     print("selftest ok")
 
 
@@ -152,9 +178,13 @@ def plot_all(ys, dong, gp):
     # 그림 1. 퍼널: API 등록 → 보고 → 실효
     rep = ys[~ys["무보고"]]
     stages = [("데이터허브 API 등록", len(ys)), ("수집 기간에 1회 이상 보고", len(rep)), ("실효 (이상 의심 아님)", int((~ys["이상 의심"]).sum()))]
-    drops = [f"무보고 {int(ys['무보고'].sum())}대",
-             f"보고했지만 이상 의심 {int(rep['이상 의심'].sum())}대 (0 고착 {int(rep['0 고착'].sum())}, 간헐 {int(rep['간헐'].sum())}, "
-             f"저보고 {int(rep['저보고'].sum())})"]
+    # 괄호 내역은 겹치지 않게 센다: 0 고착 우선, 그 밖의 간헐·저보고·이상값
+    z = rep["0 고착"]
+    rest = [(f, int((rep[f] & ~z).sum())) for f in ("간헐", "저보고", "이상값")]
+    nz = int((ys["무보고"] & ys["0 고착"]).sum())
+    drops = [f"무보고 {int(ys['무보고'].sum())}대" + (f" (그중 {nz}대는 0 고착에도 해당)" if nz else ""),
+             f"보고했지만 이상 의심 {int(rep['이상 의심'].sum())}대 (0 고착 {int(z.sum())}, 그 밖에 "
+             + ", ".join(f"{f} {n}" for f, n in rest if n) + ")"]
     fig, ax = plt.subplots(figsize=(6.3, 2.6))
     y = list(range(len(stages)))[::-1]
     ax.barh(y, [v for _, v in stages], color=SERIES[0], height=0.5)
@@ -251,7 +281,8 @@ def main(until=None):
     L = ["# 스마트시티 측정기 진단 결과 (scripts/analyze_sensors.py 자동 생성)", "",
          f"- 수집 기간: {t0:%Y-%m-%d %H:%M} ~ {t1:%Y-%m-%d %H:%M} (단면 {long['snap'].nunique()}장, 5분 간격)",
          f"- 단면 간격 {ok + stalled + gaps}개 중 허브 전체가 멈춘 간격 {stalled}개와 15분을 넘는 수집 공백 {gaps}개는 보고율 계산에서 뺐다.",
-         "- 판정 규칙: spec.md 10절(분석 전 고정). 판정은 겹칠 수 있고, '이상 의심'은 하나 이상 해당한 측정기를 한 번만 센다.",
+         "- 판정 규칙: spec.md 10절. 5분 시계열 분석 전(10-31 13:02)에 고정했고, 간헐 기준만 결과를 본 뒤 변경했다(10.12, 전후 비교는 2절).",
+         "- 판정은 겹칠 수 있고, '이상 의심'은 하나 이상 해당한 측정기를 한 번만 센다.",
          "- '고장'이 아니라 '데이터 미제공·이상 의심'이다. 원인은 확인하지 않았다.", ""]
 
     # 1. 퍼널
@@ -277,6 +308,15 @@ def main(until=None):
     L += [md_table(pd.DataFrame(rows, columns=["deviceStatus", "대수"] + list(FLAGS) + ["이상 의심"])), "",
           f"- deviceStatus=0인데 이상 의심인 측정기: 유성구 {int((ys['이상 의심'] & (ys['status'] == 0)).sum())}대, "
           f"대전 전체 {int((out['이상 의심'] & (out['status'] == 0)).sum())}대", ""]
+    # 사전 고정 규칙(간헐 = 보고율 95% 미만)으로 계산한 결과를 함께 남긴다
+    def old(o):
+        sus = o[[f for f in FLAGS if f != "간헐"] + ["간헐(95% 규칙)"]].any(axis=1)
+        return int(o["간헐(95% 규칙)"].sum()), int(sus.sum()), int((~sus).sum())
+    (gy, sy, ey), (ga, sa, ea) = old(ys), old(out)
+    L += ["**간헐 기준 변경 전후 (spec 10.12)**", "",
+          md_table(pd.DataFrame({"기준": ["30분 연속 무갱신 (현재)", "보고율 95% 미만 (사전 고정)"],
+                                 "유성구 간헐": [int(ys["간헐"].sum()), gy], "유성구 실효": [int((~ys["이상 의심"]).sum()), ey],
+                                 "대전 간헐": [int(out["간헐"].sum()), ga], "대전 실효": [int((~out["이상 의심"]).sum()), ea]})), ""]
 
     # 3. 무보고 측정기의 마지막 보고 시점
     def months(o):
