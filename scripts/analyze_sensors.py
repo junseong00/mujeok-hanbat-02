@@ -4,7 +4,7 @@
 입력(data/samples): djhub/snapshots/*.json(5분 단면), 15111379(2022 목록), airkorea/month_*.json,
   대상 지점은 analyze_coverage.load_points() 를 그대로 쓴다.
 출력: docs/generated/sensors.md
-사용법: .venv/bin/python -I scripts/analyze_sensors.py        (--selftest: 판정·검정 함수 점검)
+사용법: .venv/bin/python -I scripts/analyze_sensors.py [--until YYYYmmdd_HHMM]   (--selftest: 판정·검정 함수 점검)
 """
 import datetime as dt
 import json
@@ -25,6 +25,7 @@ YUSEONG = ("온천1동", "온천2동", "노은1동", "노은2동", "노은3동",
 FLAGS = ("무보고", "저보고", "간헐", "0 고착", "이상값")
 STATION_DONG = {"관평동": "관평동", "상대동(대전)": "상대동"}  # 측정소 이름 = API 행정동 이름인 경우만(spec 10.9)
 N_PERM = 10_000
+MAX_GAP_MIN = 15  # 수집기 간격: 정상 5분, 연속 실패 시 15분(spec 10.11)
 TFMT = "%Y-%m-%d %H:%M:%S"  # API 측정시각 형식
 
 
@@ -33,8 +34,11 @@ def classify(long):
     """long: snap, stamp, rid, date, pm25, pm10, status, dong (단면 × 측정기). 반환: 측정기별 판정 표."""
     D = long.pivot(index="snap", columns="rid", values="date")
     changed = D.ne(D.shift()).iloc[1:]
+    stamps = long.groupby("snap")["stamp"].first()
+    gap = (stamps.diff() > pd.Timedelta(minutes=MAX_GAP_MIN)).iloc[1:]  # 수집 공백 간격은 분자·분모 모두에서 뺀다
     hub_ok = changed.any(axis=1)  # 허브 전체가 멈춘 간격은 분모에서 뺀다
-    rate = changed[hub_ok].sum() / hub_ok.sum()
+    valid = hub_ok & ~gap
+    rate = changed[valid].sum() / valid.sum()
 
     # 같은 측정값이 단면마다 반복되므로 (rid, 측정시각)으로 중복 제거, 처음 관찰한 단면 시각을 남긴다
     uniq = long.sort_values("snap").drop_duplicates(["rid", "date"])
@@ -53,7 +57,7 @@ def classify(long):
     out["0 고착"] = out["zero_frac"].fillna(0) >= 0.95
     out["이상값"] = bad.groupby(uniq["rid"]).any().reindex(out.index, fill_value=False)
     out["이상 의심"] = out[list(FLAGS)].any(axis=1)
-    return out, int(hub_ok.sum()), int((~hub_ok).sum())
+    return out, int(valid.sum()), int((~hub_ok & ~gap).sum()), int(gap.sum())
 
 
 def cluster_test(dong, flag, n_perm=N_PERM, seed=0):
@@ -86,21 +90,29 @@ def selftest():
             d = ds[i] if " " in ds[i] else f"2026-10-31 {ds[i]}:00"
             rows.append(dict(snap=i, stamp=st + pd.Timedelta(minutes=5 * i), rid=rid, date=d,
                              pm25=0 if rid == "D" else 10, pm10=20, status=0, dong="가" if rid in "AB" else "나"))
-    out, ok, stalled = classify(pd.DataFrame(rows))
-    assert (ok, stalled) == (2, 1), (ok, stalled)
+    out, ok, stalled, gaps = classify(pd.DataFrame(rows))
+    assert (ok, stalled, gaps) == (2, 1, 0), (ok, stalled, gaps)
     assert out.loc["A", "rate"] == 1 and not out.loc["A", "이상 의심"]
     assert out.loc["B", "무보고"] and out.loc["C", "간헐"] and out.loc["C", "rate"] == 0.5
     assert out.loc["D", "0 고착"] and out.loc["E", "이상값"] and not out.loc["E", "무보고"]
     # 같은 동 3대가 모두 판정 → 쌍 3개, 흩어진 경우보다 p가 작아야 한다
     obs, p = cluster_test(["x"] * 3 + ["y"] * 3 + ["z"] * 3, [1, 1, 1, 0, 0, 0, 0, 0, 0], n_perm=2000)
     assert obs == 3 and p < 0.05, (obs, p)
+    # 15분을 넘는 수집 공백 간격은 분자·분모에서 빠진다: B는 공백 간격에서만 갱신 → 보고율 0
+    g = [dict(snap=i, stamp=st + pd.Timedelta(minutes=m), rid=r, date=f"2026-10-31 {d}:00", pm25=10, pm10=20,
+              status=0, dong="가")
+         for i, m in enumerate((0, 5, 40)) for r, d in (("A", ("10:00", "10:05", "10:40")[i]),
+                                                        ("B", ("10:00", "10:00", "10:40")[i]))]
+    out, ok, stalled, gaps = classify(pd.DataFrame(g))
+    assert (ok, stalled, gaps) == (1, 0, 1) and out.loc["A", "rate"] == 1 and out.loc["B", "rate"] == 0
     print("selftest ok")
 
 
 # ---------- 데이터 읽기 ----------
-def load_snapshots():
+def load_snapshots(until=None):
     rows = []
-    for i, f in enumerate(sorted((S / "djhub" / "snapshots").glob("*.json"))):
+    files = sorted((S / "djhub" / "snapshots").glob("*.json"))
+    for i, f in enumerate(f for f in files if until is None or f.stem <= until):
         stamp = dt.datetime.strptime(f.stem, "%Y%m%d_%H%M")
         for x in json.loads(f.read_text())["resultList"]:
             rows.append((i, stamp, x["resource_id"], x["date"], x["valuePm25"], x["valuePm10"],
@@ -132,16 +144,16 @@ def md_table(df):
     return "\n".join(lines)
 
 
-def main():
-    long = load_snapshots()
-    out, ok, stalled = classify(long)
+def main(until=None):
+    long = load_snapshots(until)
+    out, ok, stalled, gaps = classify(long)
     ys = out[out["dong"].isin(YUSEONG)]
     old = load_2022()
     old_ys = old[old["구명"] == "유성구"]
     t0, t1 = long["stamp"].min(), long["stamp"].max()
     L = ["# 스마트시티 측정기 진단 결과 (scripts/analyze_sensors.py 자동 생성)", "",
          f"- 수집 기간: {t0:%Y-%m-%d %H:%M} ~ {t1:%Y-%m-%d %H:%M} (단면 {long['snap'].nunique()}장, 5분 간격)",
-         f"- 단면 간격 {ok + stalled}개 중 허브 전체가 멈춘 간격 {stalled}개는 보고율 분모에서 뺐다.",
+         f"- 단면 간격 {ok + stalled + gaps}개 중 허브 전체가 멈춘 간격 {stalled}개와 15분을 넘는 수집 공백 {gaps}개는 보고율 계산에서 뺐다.",
          "- 판정 규칙: spec.md 10절(분석 전 고정). 판정은 겹칠 수 있고, '이상 의심'은 하나 이상 해당한 측정기를 한 번만 센다.",
          "- '고장'이 아니라 '데이터 미제공·이상 의심'이다. 원인은 확인하지 않았다.", ""]
 
@@ -243,7 +255,8 @@ def main():
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] == ["--selftest"]:
+    a = sys.argv[1:]
+    if a == ["--selftest"]:
         selftest()
     else:
-        main()
+        main(a[a.index("--until") + 1] if "--until" in a else None)
