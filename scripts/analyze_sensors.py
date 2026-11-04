@@ -32,13 +32,19 @@ TFMT = "%Y-%m-%d %H:%M:%S"  # API 측정시각 형식
 
 
 # ---------- 판정 ----------
-def classify(long):
-    """long: snap, stamp, rid, date, pm25, pm10, status, dong (단면 × 측정기). 반환: 측정기별 판정 표."""
+def intervals(long):
+    """단면 사이 간격별 (측정시각 변경 여부[간격 × 측정기], 단면 시각, 수집 공백 여부, 허브 갱신 여부)."""
     D = long.pivot(index="snap", columns="rid", values="date")
     changed = D.ne(D.shift()).iloc[1:]
     stamps = long.groupby("snap")["stamp"].first()
     gap = (stamps.diff() > pd.Timedelta(minutes=MAX_GAP_MIN)).iloc[1:]  # 수집 공백 간격은 분자·분모 모두에서 뺀다
     hub_ok = changed.any(axis=1)  # 허브 전체가 멈춘 간격은 분모에서 뺀다
+    return changed, stamps, gap, hub_ok
+
+
+def classify(long):
+    """long: snap, stamp, rid, date, pm25, pm10, status, dong (단면 × 측정기). 반환: 측정기별 판정 표."""
+    changed, stamps, gap, hub_ok = intervals(long)
     valid = hub_ok & ~gap
     rate = changed[valid].sum() / valid.sum()
     # 최장 연속 무갱신(분): 허브 정지 간격은 건너뛰고(누적 유지), 수집 공백 간격에서는 0으로 되돌린다

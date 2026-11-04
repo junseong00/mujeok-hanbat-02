@@ -3,12 +3,14 @@
 브라우저는 API를 부르지 않는다(인증키 노출 방지). 수집기가 저장한 단면으로 페이지를 다시 만들어 갱신한다.
 사용법: .venv/bin/python -I scripts/build_dashboard.py [--since YYYYmmdd_HHMM] [--until YYYYmmdd_HHMM] [--out PATH] [--tiles URL] [--check]
   --check: 화면에 넣은 수치가 docs/generated/sensors.md 와 같은지 확인한다(--until 20261101_0455 일 때).
+주소 뒤 해시: #flag=무보고&dong=관평동 (목록 거르기), &open=<측정기 ID> (보고 이력 펼치기), #notice (점검 통보문 초안 시안).
 """
 import datetime as dt
 import json
 import sys
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -31,10 +33,19 @@ def payload(until=None, since=None):
     fac = az.designation(pts, low, st)
     used = set(fac["station"])
     sus = ys[ys["이상 의심"]].sort_values(["dong", "rate"])
+    # 보고 이력 띠: 간격마다 r=보고, z=보고했으나 PM2.5 0(PM10>0), -=갱신 없음, x=허브 정지·수집 공백(판정 제외)
+    changed, stamps, gap, hub_ok = az.intervals(long)
+    rids = list(sus.index)
+    z = (long.assign(z=(long["pm25"] == 0) & (long["pm10"] > 0))
+         .pivot(index="snap", columns="rid", values="z").iloc[1:][rids].fillna(False).to_numpy(dtype=bool))
+    code = np.where((gap | ~hub_ok).to_numpy()[:, None], "x",
+                    np.where(changed[rids].to_numpy(), np.where(z, "z", "r"), "-"))
+    strip = {rid: "".join(code[:, j]) for j, rid in enumerate(rids)}
     return {
         "period": {"start": f"{long['stamp'].min():%Y-%m-%d %H:%M}", "end": f"{long['stamp'].max():%Y-%m-%d %H:%M}",
                    "snaps": int(long["snap"].nunique()), "stalled": stalled, "gaps": gaps},
         "built": dt.datetime.now().strftime("%Y-%m-%d %H:%M"),
+        "t": ((stamps - stamps.iloc[0]).dt.total_seconds() / 60).round(1).tolist(),  # 단면 시각(시작 기준 분)
         "funnel": {"registered": len(ys), "reported": int((~ys["무보고"]).sum()),
                    "effective": int((~ys["이상 의심"]).sum()), "suspect": int(ys["이상 의심"].sum())},
         "flags": {f: int(ys[f].sum()) for f in az.FLAGS},
@@ -43,7 +54,8 @@ def payload(until=None, since=None):
                    "school": int(r["초등학교"]), "welfare": int(r["복지시설"])} for _, r in dong.iterrows()],
         "suspects": [{"rid": rid, "dong": r["dong"], "flags": [f for f in az.FLAGS if r[f]],
                       "rate": round(float(r["rate"]), 3), "silence": int(r["max_silence"]),
-                      "last": r["last_date"], "status": int(r["status"])} for rid, r in sus.iterrows()],
+                      "last": r["last_date"], "status": int(r["status"]), "strip": strip[rid]}
+                     for rid, r in sus.iterrows()],
         "facilities": [{"dong": r.dong, "type": r.type, "name": r.name, "lat": r.lat, "lon": r.lon,
                         "station": r.station, "km": r.km, "outside": r.outside == "예"} for r in fac.itertuples()],
         "stations": [{"name": n, "lat": la, "lon": lo, "gu": g} for n, la, lo, g in st
@@ -65,6 +77,10 @@ def check(p):
         assert row in md, row
     for x in p["facilities"]:
         assert f"| {x['name']} | {x['station']} | {x['km']} |" in md, x["name"]
+    for s in p["suspects"]:  # 띠의 보고 칸 수로 보고율을 다시 계산하면 판정에 쓴 보고율과 같아야 한다
+        assert len(s["strip"]) == len(p["t"]) - 1, s["rid"]
+        rep, n = s["strip"].count("r") + s["strip"].count("z"), len(s["strip"]) - s["strip"].count("x")
+        assert round(rep / n, 3) == s["rate"], (s["rid"], rep, n, s["rate"])
     print(f"check ok: 퍼널 {f}, 동 {len(p['dongs'])}개, 지정표 {len(p['facilities'])}곳")
 
 
@@ -139,6 +155,45 @@ table { border-collapse: collapse; width: 100%; font-size: 12.5px; }
 th, td { padding: 6px 10px; text-align: left; border-bottom: 1px solid var(--line); white-space: nowrap; }
 th { position: sticky; top: 0; background: #f0efea; font-weight: 600; color: var(--ink2); }
 td.r, th.r { text-align: right; font-variant-numeric: tabular-nums; }
+tr.row { cursor: pointer; } tr.row:hover td { background: #f4f3ef; }
+tr.row td:first-child::before { content: "▸"; color: var(--muted); margin-right: 6px; }
+tr.row.open td:first-child::before { content: "▾"; }
+tr.det td { background: #f7f7f4; white-space: normal; padding: 8px 14px 10px 28px; }
+.strip { display: block; width: 100%; }
+.strip .c-r { fill: var(--s1); } .strip .c-z { fill: var(--s2); } .strip .c-n { fill: var(--track); }
+.axis { position: relative; height: 16px; font-size: 11px; color: var(--muted); }
+.axis span { position: absolute; transform: translateX(-50%); top: 2px; }
+.axis span:first-child { transform: none; } .axis span:last-child { transform: translateX(-100%); }
+.sw, .legend i.sw { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; }
+.sw.gap { background: var(--surface); border: 1px solid var(--muted); }
+.dsum { font-size: 12px; color: var(--ink2); margin: 0 0 6px; }
+#notice { display: none; }
+body.notice main > :not(#notice) { display: none; }
+body.notice #notice { display: block; }
+.badge { display: inline-block; font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 4px; margin-left: 6px;
+  background: var(--warn-bg); color: var(--warn); border: 1px solid #f0d9a8; vertical-align: 2px; }
+.nt { display: grid; grid-template-columns: 5fr 7fr; gap: 20px; }
+.step { font-size: 13px; font-weight: 700; margin: 4px 0 8px; }
+.step i { font-style: normal; display: inline-block; width: 18px; height: 18px; border-radius: 50%; background: var(--ink);
+  color: #fff; font-size: 11px; text-align: center; line-height: 18px; margin-right: 6px; }
+.sel { border: 1px solid var(--line); border-radius: 6px; }
+.sel div { display: grid; grid-template-columns: 16px 132px 46px 1fr 34px; gap: 8px; align-items: center;
+  padding: 4px 10px; border-bottom: 1px solid var(--line); font-size: 11.5px; }
+.sel div:last-child { border-bottom: 0; }
+.sel code { font-size: 11px; }
+textarea { width: 100%; font: inherit; font-size: 13px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px;
+  background: #fff; resize: vertical; }
+.btn { font: inherit; font-size: 12.5px; padding: 6px 12px; border-radius: 6px; border: 1px solid var(--line);
+  background: var(--surface); cursor: pointer; }
+.btn.pri { background: var(--ink); color: #fff; border-color: var(--ink); font-weight: 600; }
+.paper { background: #fff; border: 1px solid var(--line); border-radius: 6px; padding: 20px 26px; font-size: 13.5px; line-height: 1.75; }
+.paper p { margin: 0 0 6px; } .paper .hd { margin-bottom: 12px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
+.paper .ind { padding-left: 1.6em; }
+.paper mark, .key mark { background: #dbe8f8; color: inherit; padding: 0 2px; border-radius: 2px; }
+.paper u, .key u { text-decoration: underline dotted var(--s2) 2px; text-underline-offset: 3px; }
+.chk { margin-top: 10px; border: 1px solid var(--line); border-radius: 6px; padding: 8px 12px; font-size: 12.5px; }
+.chk p { margin: 2px 0; } .chk .ok { color: #1f7a3a; font-weight: 700; } .chk .wa { color: var(--warn); font-weight: 700; }
+.key { font-size: 12px; color: var(--ink2); margin: 8px 0 0; }
 footer { padding: 0 28px 28px; color: var(--muted); font-size: 12px; max-width: 1440px; }
 @media (max-width: 900px) { main { grid-template-columns: 1fr; padding: 16px; } .kpis { grid-template-columns: repeat(2, 1fr); }
   header, footer { padding-left: 16px; padding-right: 16px; } .dong { grid-template-columns: 56px 1fr 64px; } .dong .tags { display: none; } }
@@ -150,6 +205,7 @@ footer { padding: 0 28px 28px; color: var(--muted); font-size: 12px; max-width: 
   <p id="meta"></p>
 </header>
 <main>
+  <section class="card wide" id="notice"></section>
   <div class="kpis wide" id="kpis"></div>
   <section class="card">
     <h2>행정동별 등록 대비 실효 측정기</h2>
@@ -164,7 +220,7 @@ footer { padding: 0 28px 28px; color: var(--muted); font-size: 12px; max-width: 
   </section>
   <section class="card wide">
     <h2 id="sus-title">이상 의심 측정기</h2>
-    <p class="sub">판정은 겹칠 수 있습니다. 원인을 확인하지 않았으므로 '고장'이 아니라 '이상 의심'으로 표시합니다. 상태값(deviceStatus)은 코드표가 공개되지 않아 원값 그대로 보여 줍니다.</p>
+    <p class="sub">판정은 겹칠 수 있습니다. 원인을 확인하지 않았으므로 '고장'이 아니라 '이상 의심'으로 표시합니다. 상태값(deviceStatus)은 코드표가 공개되지 않아 원값 그대로 보여 줍니다. 줄을 누르면 수집 기간의 보고 이력이 펼쳐집니다.</p>
     <div class="tools" id="tools"></div>
     <div class="scroll"><table id="sus"></table></div>
   </section>
@@ -224,8 +280,26 @@ D.stations.forEach(s => {
 });
 map.fitBounds(pts, {padding: [24, 24]});
 
+// 보고 이력 띠: 간격 i 는 단면 T[i] ~ T[i+1](분). 같은 상태가 이어지는 구간을 사각형 하나로 그린다
+const T = D.t, SPAN = T[T.length - 1];
+const [sh, sm] = P.start.slice(11).split(":").map(Number);
+const clock = m => { const v = Math.round(sh * 60 + sm + m) % 1440; return `${String(v / 60 | 0).padStart(2, "0")}:${String(v % 60).padStart(2, "0")}`; };
+const SL = {r: "보고", z: "보고(PM2.5 0)", "-": "갱신 없음"};
+function strip(code, h) {
+  let out = "";
+  for (let i = 0, j; i < code.length; i = j) {
+    for (j = i; j < code.length && code[j] === code[i]; j++);
+    if (code[i] !== "x") out += `<rect class="c-${code[i] === "-" ? "n" : code[i]}" x="${T[i]}" width="${T[j] - T[i]}" height="${h}"><title>${clock(T[i])}–${clock(T[j])} ${SL[code[i]]}</title></rect>`;
+  }
+  return `<svg class="strip" viewBox="0 0 ${SPAN} ${h}" preserveAspectRatio="none" height="${h}">${out}</svg>`;
+}
+const axis = () => `<div class="axis">${[0, 360, 720, 1080, SPAN].map(m => `<span style="left:${100 * m / SPAN}%">${clock(m)}</span>`).join("")}</div>`;
+const swatches = `<span><i class="sw" style="background:var(--s1)"></i>보고</span><span><i class="sw" style="background:var(--s2)"></i>보고했으나 PM2.5 0 (PM10 &gt; 0)</span>
+  <span><i class="sw" style="background:var(--track)"></i>갱신 없음</span><span><i class="sw gap"></i>허브 전체 정지(판정 제외)</span>`;
+const cnt = (s, c) => s.split(c).length - 1;
+
 // 이상 의심 목록: 동·판정 필터와 점검표 CSV
-const state = {dong: "", flags: new Set()};
+const state = {dong: "", flags: new Set(), open: new Set()};
 $("tools").innerHTML = `<select id="fd"><option value="">전체 행정동</option>${[...new Set(D.suspects.map(s => s.dong))].sort()
   .map(d => `<option>${esc(d)}</option>`).join("")}</select>` +
   FLAGS.filter(f => D.flags[f]).map(f => `<label><input type="checkbox" value="${f}">${f} ${D.flags[f]}</label>`).join("") +
@@ -237,10 +311,16 @@ function render() {
   $("sus-title").textContent = `이상 의심 측정기 (${r.length} / ${D.suspects.length}대)`;
   $("sus").innerHTML = `<thead><tr><th>행정동</th><th>측정기 ID</th><th>판정</th><th class="r">보고율</th>
     <th class="r">최장 무갱신</th><th>마지막 측정시각</th><th class="r">상태값</th></tr></thead><tbody>` +
-    r.map(s => `<tr><td>${esc(s.dong)}</td><td>${esc(s.rid)}</td><td>${s.flags.map(f => `<span class="tag">${f}</span>`).join("")}</td>
+    r.map(s => `<tr class="row${state.open.has(s.rid) ? " open" : ""}" data-rid="${esc(s.rid)}"><td>${esc(s.dong)}</td><td>${esc(s.rid)}</td><td>${s.flags.map(f => `<span class="tag">${f}</span>`).join("")}</td>
       <td class="r">${Math.round(100 * s.rate)}%</td><td class="r">${s.rate ? s.silence + "분" : "-"}</td>
-      <td>${esc(s.last)}</td><td class="r">${s.status}</td></tr>`).join("") + "</tbody>";
+      <td>${esc(s.last)}</td><td class="r">${s.status}</td></tr>` + (!state.open.has(s.rid) ? "" : `<tr class="det"><td colspan="7">
+      <p class="dsum">보고 이력 ${P.start} ~ ${P.end} · 보고 ${cnt(s.strip, "r") + cnt(s.strip, "z")}회${cnt(s.strip, "z") ? ` (그중 PM2.5 0 ${cnt(s.strip, "z")}회)` : ""} · 갱신 없음 ${cnt(s.strip, "-")}칸</p>
+      ${strip(s.strip, 18)}${axis()}<div class="legend">${swatches}</div></td></tr>`)).join("") + "</tbody>";
 }
+$("sus").onclick = e => {
+  const tr = e.target.closest("tr.row"); if (!tr) return;
+  const id = tr.dataset.rid; state.open.has(id) ? state.open.delete(id) : state.open.add(id); render();
+};
 $("fd").onchange = e => { state.dong = e.target.value; render(); };
 $("tools").querySelectorAll("input").forEach(i => i.onchange = () => {
   i.checked ? state.flags.add(i.value) : state.flags.delete(i.value); render(); });
@@ -256,7 +336,53 @@ $("csv").onclick = () => {
 const h = new URLSearchParams(location.hash.slice(1));
 if (h.get("dong")) { state.dong = h.get("dong"); $("fd").value = state.dong; }
 h.getAll("flag").forEach(f => { state.flags.add(f); const i = $("tools").querySelector(`input[value="${f}"]`); if (i) i.checked = true; });
+h.getAll("open").forEach(id => state.open.add(id));
 render();
+
+// 점검 통보문 초안(시안): 대상과 수치는 판정 결과에서 채우고, 문장은 예시 문안이다. AI 생성은 아직 구현하지 않았다
+function notice() {
+  const sel = D.suspects.filter(s => low.some(d => d.dong === s.dong));
+  const m = v => `<mark>${esc(v)}</mark>`, u = v => `<u>${v}</u>`;
+  const has = f => sel.filter(s => s.flags.includes(f));
+  const zero = has("0 고착"), nr = has("무보고");
+  const dongs = low.map(d => `${m(d.dong)} ${m(d.reg)}대 중 ${m(d.reg - d.eff)}대`).join(", ");
+  const nrText = nr.length ? ` 이 가운데 ${m(nr.length)}대(${nr.map(s => m(s.rid)).join(", ")})는 ${nr.map(s => m(s.last.slice(0, 16))).join(", ")} 이후 새 측정값을 보내지 않았습니다.` : "";
+  const intent = "구즉동 먼저 쓰고, 고장 난 측정기들 현장 확인 요청.\n11월 말까지 회신 받기. 0 고착은 쉽게 설명.";
+  const paper = `<div class="paper">
+    <div class="hd"><p><b>수신</b> 대전광역시 스마트시티 담당 부서장</p>
+    <p><b>제목</b> 스마트시티 미세먼지 측정기 이상 의심 기기 ${u("현장 확인")} 요청(${low.map(d => m(d.dong)).join("·")})</p></div>
+    <p>1. 귀 부서의 노고에 감사드립니다.</p>
+    <p>2. 우리 구는 대전 스마트시티 데이터허브의 미세먼지 API를 ${m(P.start)}부터 ${m(P.end)}까지 5분 간격으로 ${m(P.snaps)}회 확인했습니다.
+      그 결과 ${dongs}가 이상 의심으로 판정되어, 실효 측정기가 각각 ${low.map(d => m(d.eff) + "대").join(", ")}뿐입니다.</p>
+    <p>3. 이상 의심 측정기 ${m(sel.length)}대${zero.length === sel.length ? "는 모두" : ` 중 ${m(zero.length)}대는`} '0 고착'에 해당합니다. ${u("미세먼지(PM10) 값은 들어오는데 초미세먼지(PM2.5) 값만 계속 0으로 보고되는 상태입니다.")}${nrText}
+      원인은 우리 구에서 확인하지 못했습니다.</p>
+    <p>4. 이에 아래 측정기의 ${u("현장 확인")}과 원인 확인을 요청드리오니, 조치 결과를 ${u("2026. 11. 30.까지")} 회신하여 주시기 바랍니다.</p>
+    <p class="ind">가. 대상: ${low.map(d => `${m(d.dong)} ${m(d.reg - d.eff)}대`).join(", ")} (붙임 1)</p>
+    <p class="ind">나. 판정 근거: 측정기별 보고 이력 (붙임 2)</p>
+    <p>붙임 1. 이상 의심 측정기 점검표 1부.<br><span style="padding-left:2.6em">2. 측정기별 보고 이력 1부. 끝.</span></p></div>`;
+  $("notice").innerHTML = `<h2>점검 통보문 초안 작성<span class="badge">시안</span></h2>
+    <p class="sub">AI 초안 기능은 시안입니다. 화면의 문장은 예시 문안이며, 대상 측정기와 수치는 판정 결과에서 채웁니다. AI는 판정을 바꾸지 않고 문장만 씁니다.</p>
+    <div class="nt"><div>
+      <p class="step"><i>1</i>대상 측정기 · 조치 필요 동의 이상 의심 ${sel.length}대</p>
+      <div class="sel">${sel.map(s => `<div><input type="checkbox" checked><code>${esc(s.rid)}</code><span>${esc(s.dong)}</span>${strip(s.strip, 10)}<span class="num">${Math.round(100 * s.rate)}%</span></div>`).join("")}</div>
+      <p class="key" style="display:flex;gap:12px;flex-wrap:wrap">${swatches}</p>
+      <p class="step" style="margin-top:14px"><i>2</i>요청 사항 · 키워드나 거친 초안을 적습니다</p>
+      <textarea rows="3">${esc(intent)}</textarea>
+      <p style="margin:8px 0 0;display:flex;gap:8px;align-items:center"><button class="btn pri">AI 초안 작성</button>
+        <span class="key" style="margin:0">요청 사항의 방향을 따르되, 수치와 대상은 판정 결과에서만 가져옵니다.</span></p>
+    </div><div>
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+        <p class="step" style="margin:0"><i>3</i>초안 · 수정한 뒤 공문으로 보냅니다</p>
+        <span style="display:flex;gap:6px"><button class="btn">다시 작성</button><button class="btn">복사</button></span></div>
+      ${paper}
+      <p class="key"><mark>파란 칸</mark> 판정 결과에서 채운 값 · <u>밑줄</u> 요청 사항을 반영한 부분</p>
+      <div class="chk" id="chk"></div>
+    </div></div>`;
+  $("chk").innerHTML = `<p><span class="ok">✓</span> 수치와 측정기 ID ${$("notice").querySelectorAll(".paper mark").length}곳은 모두 판정 결과에서 채웠습니다.</p>
+    <p><span class="ok">✓</span> 요청 사항 반영: 구즉동 먼저 · 현장 확인 요청 · 11월 말 회신 · 0 고착 쉬운 설명</p>
+    <p><span class="wa">!</span> 요청 사항의 '고장'은 원인이 확인되지 않아 '이상 의심'으로 바꿔 썼습니다.</p>`;
+}
+if (h.has("notice")) { document.body.classList.add("notice"); notice(); }
 
 $("des").innerHTML = `<thead><tr><th>행정동</th><th>유형</th><th>시설명</th><th>안내할 국가측정소</th><th class="r">거리</th></tr></thead><tbody>` +
   D.facilities.map(f => `<tr><td>${esc(f.dong)}</td><td>${esc(f.type)}</td><td>${esc(f.name)}</td>
