@@ -1,8 +1,11 @@
 """유성구 측정기망 점검 화면(정적 HTML 한 장)을 만든다. 판정은 analyze_sensors.classify() 를 그대로 쓴다.
 
 브라우저는 API를 부르지 않는다(인증키 노출 방지). 수집기가 저장한 단면으로 페이지를 다시 만들어 갱신한다.
-사용법: .venv/bin/python -I scripts/build_dashboard.py [--since YYYYmmdd_HHMM] [--until YYYYmmdd_HHMM] [--out PATH] [--tiles URL] [--check]
-  --check: 화면에 넣은 수치가 docs/generated/sensors.md 와 같은지 확인한다(--until 20261101_0455 일 때).
+사용법: .venv/bin/python -I scripts/build_dashboard.py [--since YYYYmmdd_HHMM] [--until YYYYmmdd_HHMM] [--prev SINCE:UNTIL]
+        [--out PATH] [--tiles URL] [--check]
+  --prev: 지난 점검 구간. 이상 의심 측정기마다 신규·계속을, 지난 점검의 이상 의심 가운데 벗어난 측정기를 해제로 표시한다(대전시의 수리·복구와는 다른 뜻).
+  --check: 화면에 넣은 수치가 docs/generated/sensors.md 와 같은지 확인한다(--until 20261101_0455 일 때.
+           --prev 를 주면 지난 점검 구간이 --until 20261101_0455 구간이어야 한다).
 주소 뒤 해시: #flag=무보고&dong=관평동 (목록 거르기), &open=<측정기 ID> (보고 이력 펼치기), #notice (점검 통보문 초안 시안).
 """
 import datetime as dt
@@ -21,7 +24,17 @@ OUT = ROOT / "docs" / "dashboard" / "index.html"  # Leaflet 1.9.4 는 docs/dashb
 TILES = "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
 
 
-def payload(until=None, since=None):
+def funnel(ys):
+    return {"registered": len(ys), "reported": int((~ys["무보고"]).sum()),
+            "effective": int((~ys["이상 의심"]).sum()), "suspect": int(ys["이상 의심"].sum())}
+
+
+def span(long):
+    return {"start": f"{long['stamp'].min():%Y-%m-%d %H:%M}", "end": f"{long['stamp'].max():%Y-%m-%d %H:%M}",
+            "snaps": int(long["snap"].nunique())}
+
+
+def payload(until=None, since=None, prev=None):
     long = az.load_snapshots(until, since)
     out, ok, stalled, gaps = az.classify(long)
     ys = out[out["dong"].isin(az.YUSEONG)]
@@ -29,6 +42,17 @@ def payload(until=None, since=None):
     pts = az.load_points()
     dong = az.dong_table(ys, old[old["구명"] == "유성구"], pts)
     low = dong.loc[dong["실효"] <= 1, "행정동"].tolist()
+    cmp, before = None, set()
+    if prev:  # 지난 점검과 비교: 판정 규칙은 같고 구간만 다르다
+        plong = az.load_snapshots(prev[1], prev[0])
+        pys = az.classify(plong)[0]
+        pys = pys[pys["dong"].isin(az.YUSEONG)]
+        before = set(pys.index[pys["이상 의심"]])
+        pdong = az.dong_table(pys, old[old["구명"] == "유성구"], pts)
+        cmp = {**span(plong), "funnel": funnel(pys), "low": pdong.loc[pdong["실효"] <= 1, "행정동"].tolist(),
+               "recovered": [{"rid": r, "dong": pys.at[r, "dong"], "flags": [f for f in az.FLAGS if pys.at[r, f]]}
+                             for r in sorted(before) if r in ys.index and not ys.at[r, "이상 의심"]],
+               "gone": [r for r in sorted(before) if r not in ys.index]}
     st = az.load_stations()
     fac = az.designation(pts, low, st)
     used = set(fac["station"])
@@ -42,19 +66,19 @@ def payload(until=None, since=None):
                     np.where(changed[rids].to_numpy(), np.where(z, "z", "r"), "-"))
     strip = {rid: "".join(code[:, j]) for j, rid in enumerate(rids)}
     return {
-        "period": {"start": f"{long['stamp'].min():%Y-%m-%d %H:%M}", "end": f"{long['stamp'].max():%Y-%m-%d %H:%M}",
-                   "snaps": int(long["snap"].nunique()), "stalled": stalled, "gaps": gaps},
+        "period": {**span(long), "stalled": stalled, "gaps": gaps},
+        "prev": cmp,
         "built": dt.datetime.now().strftime("%Y-%m-%d %H:%M"),
         "t": ((stamps - stamps.iloc[0]).dt.total_seconds() / 60).round(1).tolist(),  # 단면 시각(시작 기준 분)
-        "funnel": {"registered": len(ys), "reported": int((~ys["무보고"]).sum()),
-                   "effective": int((~ys["이상 의심"]).sum()), "suspect": int(ys["이상 의심"].sum())},
+        "funnel": funnel(ys),
         "flags": {f: int(ys[f].sum()) for f in az.FLAGS},
         "dongs": [{"dong": r["행정동"], "old": int(r["2022 목록"]), "reg": int(r["API 등록"]), "rep": int(r["보고"]),
                    "eff": int(r["실효"]), "nr": int(r["무보고"]), "zero": int(r["0 고착"]),
                    "school": int(r["초등학교"]), "welfare": int(r["복지시설"])} for _, r in dong.iterrows()],
         "suspects": [{"rid": rid, "dong": r["dong"], "flags": [f for f in az.FLAGS if r[f]],
                       "rate": round(float(r["rate"]), 3), "silence": int(r["max_silence"]),
-                      "last": r["last_date"], "status": int(r["status"]), "strip": strip[rid]}
+                      "last": r["last_date"], "status": int(r["status"]), "strip": strip[rid],
+                      "chg": ("계속" if rid in before else "신규") if prev else None}
                      for rid, r in sus.iterrows()],
         "facilities": [{"dong": r.dong, "type": r.type, "name": r.name, "lat": r.lat, "lon": r.lon,
                         "station": r.station, "km": r.km, "outside": r.outside == "예"} for r in fac.itertuples()],
@@ -66,27 +90,31 @@ def payload(until=None, since=None):
 def check(p):
     """화면 수치가 sensors.md 표와 같은지 확인한다."""
     md = az.OUT_MD.read_text(encoding="utf-8")
-    f = p["funnel"]
+    f = p["prev"]["funnel"] if p["prev"] else p["funnel"]  # 비교 화면이면 지난 점검(첫 24시간) 수치를 대조한다
     for label, v in (("데이터허브 API 등록", f["registered"]), ("수집 기간에 1회 이상 보고", f["reported"]),
                      ("실효(이상 의심 아님)", f["effective"])):
         assert f"| {label} | {v} |" in md, (label, v)
     assert f"| 이상 의심(중복 제거) | {f['suspect']} |" in md, f["suspect"]
-    assert len(p["suspects"]) == f["suspect"]
-    for d in p["dongs"]:
+    assert len(p["suspects"]) == p["funnel"]["suspect"]
+    if p["prev"]:
+        cont = sum(s["chg"] == "계속" for s in p["suspects"])
+        assert cont + len(p["prev"]["recovered"]) + len(p["prev"]["gone"]) == f["suspect"], "지난 점검 이상 의심 수가 맞지 않음"
+    for d in [] if p["prev"] else p["dongs"]:
         row = f"| {d['dong']} | {d['old']} | {d['reg']} | {d['rep']} | {d['eff']} | {d['nr']} | {d['zero']} |"
         assert row in md, row
-    for x in p["facilities"]:
+    for x in [] if p["prev"] else p["facilities"]:
         assert f"| {x['name']} | {x['station']} | {x['km']} |" in md, x["name"]
     for s in p["suspects"]:  # 띠의 보고 칸 수로 보고율을 다시 계산하면 판정에 쓴 보고율과 같아야 한다
         assert len(s["strip"]) == len(p["t"]) - 1, s["rid"]
         rep, n = s["strip"].count("r") + s["strip"].count("z"), len(s["strip"]) - s["strip"].count("x")
         assert round(rep / n, 3) == s["rate"], (s["rid"], rep, n, s["rate"])
-    print(f"check ok: 퍼널 {f}, 동 {len(p['dongs'])}개, 지정표 {len(p['facilities'])}곳")
+    print(f"check ok: 퍼널 {f}, 동 {len(p['dongs'])}개, 지정표 {len(p['facilities'])}곳"
+          + (f" / 현재 구간 퍼널 {p['funnel']}" if p["prev"] else ""))
 
 
 def main(a):
     arg = lambda k: a[a.index(k) + 1] if k in a else None  # noqa: E731
-    p = payload(arg("--until"), arg("--since"))
+    p = payload(arg("--until"), arg("--since"), arg("--prev") and arg("--prev").split(":"))
     if "--check" in a:
         check(p)
     out = Path(arg("--out") or OUT)
@@ -126,11 +154,14 @@ main { padding: 20px 28px 32px; display: grid; gap: 16px; grid-template-columns:
 .kpi .v { font-size: 28px; font-weight: 700; font-variant-numeric: tabular-nums; }
 .kpi .v small { font-size: 14px; font-weight: 400; color: var(--ink2); margin-left: 2px; }
 .kpi .l { color: var(--ink2); font-size: 12px; }
+.kpi .dl { color: var(--ink2); font-size: 11.5px; margin-top: 2px; font-variant-numeric: tabular-nums; }
 .kpi.alert { background: var(--warn-bg); border-color: #f0d9a8; }
 .kpi.alert .v, .kpi.alert .l { color: var(--warn); }
 .dong { display: grid; grid-template-columns: 64px 1fr 74px 200px; align-items: center; gap: 10px; padding: 5px 0;
   border-bottom: 1px solid var(--line); font-size: 13px; }
 .dong:last-child { border-bottom: 0; }
+.dong { cursor: pointer; } .dong:hover { background: #f4f3ef; }
+.dong.on { background: #eaf1fb; font-weight: 700; }
 .bar { position: relative; height: 12px; }
 .bar .reg { position: absolute; left: 0; top: 0; bottom: 0; background: var(--track); border-radius: 0 4px 4px 0; }
 .bar .eff { position: absolute; left: 0; top: 0; bottom: 0; background: var(--s1); border-radius: 0 4px 4px 0; }
@@ -209,7 +240,7 @@ footer { padding: 0 28px 28px; color: var(--muted); font-size: 12px; max-width: 
   <div class="kpis wide" id="kpis"></div>
   <section class="card">
     <h2>행정동별 등록 대비 실효 측정기</h2>
-    <p class="sub">회색: 데이터허브 API 등록 대수 · 파랑: 실효(이상 의심 아님) 대수. 실효 1대 이하인 동은 조치 대상입니다.</p>
+    <p class="sub">회색: 데이터허브 API 등록 대수 · 파랑: 실효(이상 의심 아님) 대수. 실효 1대 이하인 동은 조치 대상입니다. 동을 누르면 아래 목록이 그 동으로 걸러집니다.</p>
     <div id="dongs"></div>
   </section>
   <section class="card">
@@ -221,6 +252,7 @@ footer { padding: 0 28px 28px; color: var(--muted); font-size: 12px; max-width: 
   <section class="card wide">
     <h2 id="sus-title">이상 의심 측정기</h2>
     <p class="sub">판정은 겹칠 수 있습니다. 원인을 확인하지 않았으므로 '고장'이 아니라 '이상 의심'으로 표시합니다. 상태값(deviceStatus)은 코드표가 공개되지 않아 원값 그대로 보여 줍니다. 줄을 누르면 수집 기간의 보고 이력이 펼쳐집니다.</p>
+    <p class="sub" id="rec" hidden></p>
     <div class="tools" id="tools"></div>
     <div class="scroll"><table id="sus"></table></div>
   </section>
@@ -239,21 +271,26 @@ const esc = s => String(s).replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", 
 const P = D.period, F = D.funnel;
 const low = D.dongs.filter(d => d.eff <= 1);
 
-$("meta").textContent = `대전 스마트시티 데이터허브 미세먼지 API · 수집 기간 ${P.start} ~ ${P.end} (5분 간격 단면 ${P.snaps}장) · 화면 생성 ${D.built}`;
+const V = D.prev;  // 지난 점검(없으면 null)
+$("meta").textContent = `대전 스마트시티 데이터허브 미세먼지 API · 수집 기간 ${P.start} ~ ${P.end} (5분 간격 단면 ${P.snaps}장)` +
+  (V ? ` · 지난 점검 ${V.start} ~ ${V.end}와 비교` : "") + ` · 화면 생성 ${D.built}`;
 
-const kpi = (v, unit, l, cls = "") => `<div class="kpi ${cls}"><div class="v">${v}<small>${unit}</small></div><div class="l">${l}</div></div>`;
+const delta = k => !V ? "" : `<div class="dl">지난 점검 ${V.funnel[k]}대 → ${F[k] === V.funnel[k] ? "변화 없음" : (F[k] > V.funnel[k] ? "+" : "−") + Math.abs(F[k] - V.funnel[k])}</div>`;
+const kpi = (v, unit, l, cls = "", d = "") => `<div class="kpi ${cls}"><div class="v">${v}<small>${unit}</small></div><div class="l">${l}</div>${d}</div>`;
 $("kpis").innerHTML =
-  kpi(F.registered, "대", "API 등록 측정기") +
-  kpi(F.reported, "대", "수집 기간에 1회 이상 보고") +
-  kpi(F.effective, "대", `실효 측정기 (등록의 ${Math.round(100 * F.effective / F.registered)}%)`) +
-  kpi(F.suspect, "대", `이상 의심 (0 고착 ${D.flags["0 고착"]} · 무보고 ${D.flags["무보고"]})`) +
-  kpi(low.length, "곳", `조치 필요 동: ${low.map(d => d.dong).join(", ")}`, "alert");
+  kpi(F.registered, "대", "API 등록 측정기", "", delta("registered")) +
+  kpi(F.reported, "대", "수집 기간에 1회 이상 보고", "", delta("reported")) +
+  kpi(F.effective, "대", `실효 측정기 (등록의 ${Math.round(100 * F.effective / F.registered)}%)`, "", delta("effective")) +
+  kpi(F.suspect, "대", `이상 의심 (0 고착 ${D.flags["0 고착"]} · 무보고 ${D.flags["무보고"]})`, "", !V ? "" :
+    `<div class="dl">신규 ${D.suspects.filter(s => s.chg === "신규").length} · 계속 ${D.suspects.filter(s => s.chg === "계속").length} · 해제 ${V.recovered.length}</div>`) +
+  kpi(low.length, "곳", `조치 필요 동: ${low.map(d => d.dong).join(", ")}`, "alert",
+    V ? `<div class="dl">지난 점검: ${V.low.join(", ") || "없음"}</div>` : "");
 
 const maxReg = Math.max(...D.dongs.map(d => d.reg));
 $("dongs").innerHTML = D.dongs.map(d => {
   const tags = [d.eff <= 1 ? '<span class="tag act">조치 필요</span>' : "",
     d.zero ? `<span class="tag">0 고착 ${d.zero}</span>` : "", d.nr ? `<span class="tag">무보고 ${d.nr}</span>` : ""].join("");
-  return `<div class="dong" title="2022 목록 ${d.old}대(기기 단위 연결 불가) · 초등학교 ${d.school} · 복지시설 ${d.welfare}">
+  return `<div class="dong" data-dong="${esc(d.dong)}" title="2022 목록 ${d.old}대(기기 단위 연결 불가) · 초등학교 ${d.school} · 복지시설 ${d.welfare}">
     <span>${esc(d.dong)}</span>
     <div class="bar"><div class="reg" style="width:${100 * d.reg / maxReg}%"></div><div class="eff" style="width:${100 * d.eff / maxReg}%"></div></div>
     <span class="num"><b>${d.eff}</b> / ${d.reg}대</span><span class="tags">${tags}</span></div>`;
@@ -264,13 +301,13 @@ const map = L.map("map", {scrollWheelZoom: false});
 L.tileLayer(__TILES__, {maxZoom: 18,
   attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'}).addTo(map);
 const st = Object.fromEntries(D.stations.map(s => [s.name, s]));
-const pts = [];
+const pts = [], lay = [];
 D.facilities.forEach(f => {
   const s = st[f.station];
-  L.polyline([[f.lat, f.lon], [s.lat, s.lon]], {color: "#52514e", weight: 1.5, dashArray: "4 4", opacity: .7}).addTo(map);
-  L.circleMarker([f.lat, f.lon], {radius: 6, color: "#fcfcfb", weight: 2, fillOpacity: 1,
+  lay.push([f.dong, L.polyline([[f.lat, f.lon], [s.lat, s.lon]], {color: "#52514e", weight: 1.5, dashArray: "4 4", opacity: .7}).addTo(map), .7]);
+  lay.push([f.dong, L.circleMarker([f.lat, f.lon], {radius: 6, color: "#fcfcfb", weight: 2, fillOpacity: 1,
     fillColor: f.type === "초등학교" ? "#2a78d6" : "#eb6834"})
-   .bindTooltip(`${esc(f.name)}<br>${esc(f.dong)} · ${esc(f.station)} 측정소 ${f.km}km`).addTo(map);
+   .bindTooltip(`${esc(f.name)}<br>${esc(f.dong)} · ${esc(f.station)} 측정소 ${f.km}km`).addTo(map), 1]);
   pts.push([f.lat, f.lon], [s.lat, s.lon]);
 });
 D.stations.forEach(s => {
@@ -279,6 +316,15 @@ D.stations.forEach(s => {
    .bindTooltip(`${esc(s.name)} 측정소 (${esc(s.gu)})`, {permanent: true, direction: "right", offset: [6, 0]}).addTo(map);
 });
 map.fitBounds(pts, {padding: [24, 24]});
+// 동 선택: 막대·목록 필터·지도를 맞춘다. 지도에서는 고른 동의 시설만 진하게 남기고(지정표 시설이 없는 동이면 모두 진하게) 그 범위로 맞춘다
+function pick(d) {
+  state.dong = d; $("fd").value = d; render();
+  document.querySelectorAll(".dong").forEach(e => e.classList.toggle("on", e.dataset.dong === d));
+  const fs = D.facilities.filter(f => f.dong === d);
+  lay.forEach(([g, l, o]) => l.setStyle(!fs.length || g === d ? {opacity: o, fillOpacity: 1} : {opacity: o * .15, fillOpacity: .15}));
+  map.fitBounds(fs.length ? fs.flatMap(f => [[f.lat, f.lon], [st[f.station].lat, st[f.station].lon]]) : pts, {padding: [24, 24]});
+}
+$("dongs").onclick = e => { const r = e.target.closest(".dong"); if (r) pick(r.dataset.dong === state.dong ? "" : r.dataset.dong); };
 
 // 보고 이력 띠: 간격 i 는 단면 T[i] ~ T[i+1](분). 같은 상태가 이어지는 구간을 사각형 하나로 그린다
 const T = D.t, SPAN = T[T.length - 1];
@@ -299,21 +345,29 @@ const swatches = `<span><i class="sw" style="background:var(--s1)"></i>보고</s
 const cnt = (s, c) => s.split(c).length - 1;
 
 // 이상 의심 목록: 동·판정 필터와 점검표 CSV
-const state = {dong: "", flags: new Set(), open: new Set()};
-$("tools").innerHTML = `<select id="fd"><option value="">전체 행정동</option>${[...new Set(D.suspects.map(s => s.dong))].sort()
+const state = {dong: "", flags: new Set(), open: new Set(), fresh: false};
+const nNew = D.suspects.filter(s => s.chg === "신규").length;
+$("tools").innerHTML = `<select id="fd"><option value="">전체 행정동</option>${D.dongs.map(d => d.dong).sort()
   .map(d => `<option>${esc(d)}</option>`).join("")}</select>` +
+  (V ? `<label><input type="checkbox" id="fnew">신규만 ${nNew}</label>` : "") +
   FLAGS.filter(f => D.flags[f]).map(f => `<label><input type="checkbox" value="${f}">${f} ${D.flags[f]}</label>`).join("") +
   `<button id="csv">점검표 CSV 내려받기</button>`;
-const rows = () => D.suspects.filter(s => (!state.dong || s.dong === state.dong) &&
+if (V) {
+  $("rec").hidden = false;
+  $("rec").innerHTML = `지난 점검 이후 이상 의심이 해제된 측정기 ${V.recovered.length}대` +
+    (V.recovered.length ? ": " + V.recovered.map(r => `${esc(r.rid)}(${esc(r.dong)}, 지난 판정 ${r.flags.join("·")})`).join(", ") : "") +
+    (V.gone.length ? ` · API 목록에서 빠진 측정기 ${V.gone.length}대` : "");
+}
+const rows = () => D.suspects.filter(s => (!state.dong || s.dong === state.dong) && (!state.fresh || s.chg === "신규") &&
   (!state.flags.size || s.flags.some(f => state.flags.has(f))));
 function render() {
   const r = rows();
   $("sus-title").textContent = `이상 의심 측정기 (${r.length} / ${D.suspects.length}대)`;
-  $("sus").innerHTML = `<thead><tr><th>행정동</th><th>측정기 ID</th><th>판정</th><th class="r">보고율</th>
+  $("sus").innerHTML = `<thead><tr><th>행정동</th><th>측정기 ID</th><th>판정</th>${V ? "<th>변화</th>" : ""}<th class="r">보고율</th>
     <th class="r">최장 무갱신</th><th>마지막 측정시각</th><th class="r">상태값</th></tr></thead><tbody>` +
-    r.map(s => `<tr class="row${state.open.has(s.rid) ? " open" : ""}" data-rid="${esc(s.rid)}"><td>${esc(s.dong)}</td><td>${esc(s.rid)}</td><td>${s.flags.map(f => `<span class="tag">${f}</span>`).join("")}</td>
+    r.map(s => `<tr class="row${state.open.has(s.rid) ? " open" : ""}" data-rid="${esc(s.rid)}"><td>${esc(s.dong)}</td><td>${esc(s.rid)}</td><td>${s.flags.map(f => `<span class="tag">${f}</span>`).join("")}</td>${V ? `<td><span class="tag${s.chg === "신규" ? " act" : ""}">${s.chg}</span></td>` : ""}
       <td class="r">${Math.round(100 * s.rate)}%</td><td class="r">${s.rate ? s.silence + "분" : "-"}</td>
-      <td>${esc(s.last)}</td><td class="r">${s.status}</td></tr>` + (!state.open.has(s.rid) ? "" : `<tr class="det"><td colspan="7">
+      <td>${esc(s.last)}</td><td class="r">${s.status}</td></tr>` + (!state.open.has(s.rid) ? "" : `<tr class="det"><td colspan="${V ? 8 : 7}">
       <p class="dsum">보고 이력 ${P.start} ~ ${P.end} · 보고 ${cnt(s.strip, "r") + cnt(s.strip, "z")}회${cnt(s.strip, "z") ? ` (그중 PM2.5 0 ${cnt(s.strip, "z")}회)` : ""} · 갱신 없음 ${cnt(s.strip, "-")}칸</p>
       ${strip(s.strip, 18)}${axis()}<div class="legend">${swatches}</div></td></tr>`)).join("") + "</tbody>";
 }
@@ -321,22 +375,24 @@ $("sus").onclick = e => {
   const tr = e.target.closest("tr.row"); if (!tr) return;
   const id = tr.dataset.rid; state.open.has(id) ? state.open.delete(id) : state.open.add(id); render();
 };
-$("fd").onchange = e => { state.dong = e.target.value; render(); };
-$("tools").querySelectorAll("input").forEach(i => i.onchange = () => {
+$("fd").onchange = e => pick(e.target.value);
+if (V) $("fnew").onchange = e => { state.fresh = e.target.checked; render(); };
+$("tools").querySelectorAll("input[value]").forEach(i => i.onchange = () => {
   i.checked ? state.flags.add(i.value) : state.flags.delete(i.value); render(); });
 $("csv").onclick = () => {
   const q = v => `"${String(v).replace(/"/g, '""')}"`;
-  const lines = [["행정동", "측정기ID", "판정", "보고율", "최장무갱신분", "마지막측정시각", "상태값"].join(",")]
-    .concat(rows().map(s => [s.dong, s.rid, s.flags.join("/"), s.rate, s.silence, s.last, s.status].map(q).join(",")));
+  const lines = [["행정동", "측정기ID", "판정", ...(V ? ["변화"] : []), "보고율", "최장무갱신분", "마지막측정시각", "상태값"].join(",")]
+    .concat(rows().map(s => [s.dong, s.rid, s.flags.join("/"), ...(V ? [s.chg] : []), s.rate, s.silence, s.last, s.status].map(q).join(",")));
   const a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob(["﻿" + lines.join("\n")], {type: "text/csv"}));
   a.download = `측정기점검표_${P.end.slice(0, 10)}.csv`; a.click();
 };
-// 주소 뒤에 #flag=무보고&dong=원신흥동 처럼 붙이면 거른 화면으로 열린다(공유·캡처용)
+// 주소 뒤에 #flag=무보고&dong=원신흥동(&new: 신규만) 처럼 붙이면 거른 화면으로 열린다(공유·캡처용)
 const h = new URLSearchParams(location.hash.slice(1));
-if (h.get("dong")) { state.dong = h.get("dong"); $("fd").value = state.dong; }
+if (h.get("dong")) pick(h.get("dong"));
 h.getAll("flag").forEach(f => { state.flags.add(f); const i = $("tools").querySelector(`input[value="${f}"]`); if (i) i.checked = true; });
 h.getAll("open").forEach(id => state.open.add(id));
+if (V && h.has("new")) { state.fresh = true; $("fnew").checked = true; }
 render();
 
 // 점검 통보문 초안(시안): 대상과 수치는 판정 결과에서 채우고, 문장은 예시 문안이다. AI 생성은 아직 구현하지 않았다
