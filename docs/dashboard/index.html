@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>측정기망 점검</title>
+<link rel="stylesheet" href="vendor/leaflet.css">
+<script src="vendor/leaflet.js"></script>
+<style>
+:root {
+  --bg: #f4f4f1; --surface: #fcfcfb; --ink: #0b0b0b; --ink2: #52514e; --muted: #85837d;
+  --line: #e4e3de; --track: #dedcd5; --s1: #2a78d6; --s2: #eb6834; --warn-bg: #fdf1dc; --warn: #8a5a00;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink);
+  font: 14px/1.5 "Noto Sans KR", "Noto Sans CJK KR", system-ui, sans-serif; }
+header { background: var(--surface); border-bottom: 1px solid var(--line); padding: 18px 28px; }
+header h1 { margin: 0; font-size: 20px; font-weight: 700; }
+header p { margin: 4px 0 0; color: var(--ink2); font-size: 13px; }
+main { padding: 20px 28px 32px; display: grid; gap: 16px; grid-template-columns: 1fr 1fr; max-width: 1440px; }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 16px 18px; min-width: 0; }
+.card h2 { margin: 0 0 2px; font-size: 15px; }
+.card .sub { margin: 0 0 12px; color: var(--ink2); font-size: 12px; }
+.wide { grid-column: 1 / -1; }
+.kpis { display: grid; grid-template-columns: repeat(5, 1fr); gap: 12px; }
+.kpi { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 12px 16px; }
+.kpi .v { font-size: 28px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.kpi .v small { font-size: 14px; font-weight: 400; color: var(--ink2); margin-left: 2px; }
+.kpi .l { color: var(--ink2); font-size: 12px; }
+.kpi.alert { background: var(--warn-bg); border-color: #f0d9a8; }
+.kpi.alert .v, .kpi.alert .l { color: var(--warn); }
+.dong { display: grid; grid-template-columns: 64px 1fr 74px 200px; align-items: center; gap: 10px; padding: 5px 0;
+  border-bottom: 1px solid var(--line); font-size: 13px; }
+.dong:last-child { border-bottom: 0; }
+.bar { position: relative; height: 12px; }
+.bar .reg { position: absolute; left: 0; top: 0; bottom: 0; background: var(--track); border-radius: 0 4px 4px 0; }
+.bar .eff { position: absolute; left: 0; top: 0; bottom: 0; background: var(--s1); border-radius: 0 4px 4px 0; }
+.num { font-variant-numeric: tabular-nums; text-align: right; color: var(--ink2); }
+.num b { color: var(--ink); }
+.tag { display: inline-block; font-size: 11px; padding: 1px 6px; border-radius: 4px; border: 1px solid var(--line);
+  color: var(--ink2); margin-right: 3px; white-space: nowrap; }
+.tag.act { background: var(--warn-bg); border-color: #f0d9a8; color: var(--warn); font-weight: 600; }
+#map { height: 430px; border-radius: 6px; border: 1px solid var(--line); }
+.leaflet-tile-pane { filter: grayscale(1) contrast(.85) brightness(1.08); }
+.legend { display: flex; gap: 14px; flex-wrap: wrap; margin-top: 8px; font-size: 12px; color: var(--ink2); }
+.legend i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 4px; vertical-align: -1px; }
+.legend i.sq { border-radius: 2px; background: var(--ink); }
+.tools { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 10px; }
+.tools select, .tools button, .tools label { font: inherit; font-size: 12px; }
+.tools select, .tools button { padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); }
+.tools button { cursor: pointer; margin-left: auto; background: var(--ink); color: #fff; border-color: var(--ink); }
+.tools label { display: inline-flex; align-items: center; gap: 4px; padding: 3px 8px; border: 1px solid var(--line);
+  border-radius: 999px; cursor: pointer; }
+.scroll { max-height: 440px; overflow: auto; border: 1px solid var(--line); border-radius: 6px; }
+table { border-collapse: collapse; width: 100%; font-size: 12.5px; }
+th, td { padding: 6px 10px; text-align: left; border-bottom: 1px solid var(--line); white-space: nowrap; }
+th { position: sticky; top: 0; background: #f0efea; font-weight: 600; color: var(--ink2); }
+td.r, th.r { text-align: right; font-variant-numeric: tabular-nums; }
+footer { padding: 0 28px 28px; color: var(--muted); font-size: 12px; max-width: 1440px; }
+@media (max-width: 900px) { main { grid-template-columns: 1fr; padding: 16px; } .kpis { grid-template-columns: repeat(2, 1fr); }
+  header, footer { padding-left: 16px; padding-right: 16px; } .dong { grid-template-columns: 56px 1fr 64px; } .dong .tags { display: none; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>유성구 미세먼지 측정기망 점검</h1>
+  <p id="meta"></p>
+</header>
+<main>
+  <div class="kpis wide" id="kpis"></div>
+  <section class="card">
+    <h2>행정동별 등록 대비 실효 측정기</h2>
+    <p class="sub">회색: 데이터허브 API 등록 대수 · 파랑: 실효(이상 의심 아님) 대수. 실효 1대 이하인 동은 조치 대상입니다.</p>
+    <div id="dongs"></div>
+  </section>
+  <section class="card">
+    <h2>대체 정보원 지도 (실효 1대 이하인 동)</h2>
+    <p class="sub">취약시설에서 가장 가까운 국가측정소까지 점선으로 잇습니다. 측정기는 API에 좌표가 없어 표시하지 않습니다.</p>
+    <div id="map"></div>
+    <div class="legend"><span><i style="background:var(--s1)"></i>초등학교</span><span><i style="background:var(--s2)"></i>노인·장애인 복지시설</span><span><i class="sq"></i>국가측정소(에어코리아)</span></div>
+  </section>
+  <section class="card wide">
+    <h2 id="sus-title">이상 의심 측정기</h2>
+    <p class="sub">판정은 겹칠 수 있습니다. 원인을 확인하지 않았으므로 '고장'이 아니라 '이상 의심'으로 표시합니다. 상태값(deviceStatus)은 코드표가 공개되지 않아 원값 그대로 보여 줍니다.</p>
+    <div class="tools" id="tools"></div>
+    <div class="scroll"><table id="sus"></table></div>
+  </section>
+  <section class="card wide">
+    <h2>대체 정보원 지정표</h2>
+    <p class="sub">실효 측정기가 복구되기 전까지 시설에 안내할 국가측정소입니다. 거리는 직선거리이며, 학교의 행정동은 인접 사업체 좌표로 추정했습니다.</p>
+    <div class="scroll"><table id="des"></table></div>
+  </section>
+</main>
+<footer id="foot"></footer>
+<script>
+const D = {"period": {"start": "2026-10-31 05:05", "end": "2026-11-01 04:55", "snaps": 287, "stalled": 5, "gaps": 0}, "built": "2026-11-04 12:21", "funnel": {"registered": 122, "reported": 89, "effective": 70, "suspect": 52}, "flags": {"무보고": 33, "저보고": 1, "간헐": 2, "0 고착": 17, "이상값": 0}, "dongs": [{"dong": "구즉동", "old": 10, "reg": 9, "rep": 9, "eff": 0, "nr": 0, "zero": 9, "school": 4, "welfare": 3}, {"dong": "관평동", "old": 10, "reg": 9, "rep": 8, "eff": 1, "nr": 1, "zero": 8, "school": 4, "welfare": 6}, {"dong": "상대동", "old": 7, "reg": 5, "rep": 2, "eff": 2, "nr": 3, "zero": 0, "school": 0, "welfare": 0}, {"dong": "전민동", "old": 9, "reg": 3, "rep": 3, "eff": 3, "nr": 0, "zero": 0, "school": 2, "welfare": 2}, {"dong": "학하동", "old": 5, "reg": 4, "rep": 3, "eff": 3, "nr": 1, "zero": 0, "school": 0, "welfare": 10}, {"dong": "원신흥동", "old": 15, "reg": 13, "rep": 3, "eff": 3, "nr": 10, "zero": 0, "school": 6, "welfare": 3}, {"dong": "노은1동", "old": 11, "reg": 8, "rep": 4, "eff": 4, "nr": 4, "zero": 0, "school": 3, "welfare": 11}, {"dong": "노은3동", "old": 5, "reg": 4, "rep": 4, "eff": 4, "nr": 0, "zero": 0, "school": 3, "welfare": 7}, {"dong": "신성동", "old": 17, "reg": 8, "rep": 6, "eff": 5, "nr": 2, "zero": 0, "school": 4, "welfare": 3}, {"dong": "온천1동", "old": 10, "reg": 9, "rep": 6, "eff": 6, "nr": 3, "zero": 0, "school": 2, "welfare": 15}, {"dong": "진잠동", "old": 12, "reg": 10, "rep": 8, "eff": 8, "nr": 2, "zero": 0, "school": 6, "welfare": 18}, {"dong": "노은2동", "old": 14, "reg": 13, "rep": 9, "eff": 8, "nr": 4, "zero": 0, "school": 3, "welfare": 5}, {"dong": "온천2동", "old": 41, "reg": 27, "rep": 24, "eff": 23, "nr": 3, "zero": 0, "school": 5, "welfare": 5}], "suspects": [{"rid": "A2AAAA0000000110", "dong": "관평동", "flags": ["무보고", "0 고착"], "rate": 0.0, "silence": 1405, "last": "2026-10-18 16:34:17", "status": 1}, {"rid": "A2AAAA0000000177", "dong": "관평동", "flags": ["0 고착"], "rate": 0.89, "silence": 15, "last": "2026-11-01 04:53:09", "status": 0}, {"rid": "A2AAAA000000010C", "dong": "관평동", "flags": ["0 고착"], "rate": 0.989, "silence": 5, "last": "2026-11-01 04:52:10", "status": 0}, {"rid": "A2AAAA0000000142", "dong": "관평동", "flags": ["0 고착"], "rate": 0.989, "silence": 5, "last": "2026-11-01 04:53:08", "status": 0}, {"rid": "A2AAAA0000000166", "dong": "관평동", "flags": ["0 고착"], "rate": 0.989, "silence": 5, "last": "2026-11-01 04:51:12", "status": 0}, {"rid": "A2AAAA000000016A", "dong": "관평동", "flags": ["0 고착"], "rate": 0.993, "silence": 5, "last": "2026-11-01 04:53:06", "status": 0}, {"rid": "A2AAAA0000000185", "dong": "관평동", "flags": ["0 고착"], "rate": 0.993, "silence": 5, "last": "2026-11-01 04:52:10", "status": 0}, {"rid": "A2AAAA0000000120", "dong": "관평동", "flags": ["0 고착"], "rate": 0.996, "silence": 5, "last": "2026-11-01 04:50:58", "status": 0}, {"rid": "A2AAAA0000000008", "dong": "구즉동", "flags": ["0 고착"], "rate": 0.989, "silence": 5, "last": "2026-11-01 04:53:49", "status": 0}, {"rid": "A2AAAA000000001B", "dong": "구즉동", "flags": ["0 고착"], "rate": 0.989, "silence": 5, "last": "2026-11-01 04:53:52", "status": 0}, {"rid": "A2AAAA0000000005", "dong": "구즉동", "flags": ["0 고착"], "rate": 0.996, "silence": 5, "last": "2026-11-01 04:53:32", "status": 0}, {"rid": "A2AAAA000000000F", "dong": "구즉동", "flags": ["0 고착"], "rate": 0.996, "silence": 5, "last": "2026-11-01 04:53:23", "status": 0}, {"rid": "A2AAAA000000015E", "dong": "구즉동", "flags": ["0 고착"], "rate": 0.996, "silence": 5, "last": "2026-11-01 04:52:24", "status": 0}, {"rid": "A2AAAA0000000003", "dong": "구즉동", "flags": ["0 고착"], "rate": 1.0, "silence": 0, "last": "2026-11-01 04:50:47", "status": 1}, {"rid": "A2AAAA000000010D", "dong": "구즉동", "flags": ["0 고착"], "rate": 1.0, "silence": 0, "last": "2026-11-01 04:51:03", "status": 0}, {"rid": "A2AAAA0000000117", "dong": "구즉동", "flags": ["0 고착"], "rate": 1.0, "silence": 0, "last": "2026-11-01 04:52:36", "status": 0}, {"rid": "A2AAAA0000000179", "dong": "구즉동", "flags": ["0 고착"], "rate": 1.0, "silence": 0, "last": "2026-11-01 04:52:35", "status": 0}, {"rid": "A2AAAA0000000126", "dong": "노은1동", "flags": ["무보고"], "rate": 0.0, "silence": 1405, "last": "2025-12-27 02:04:37", "status": 1}, {"rid": "A2AAAA0000000130", "dong": "노은1동", "flags": ["무보고"], "rate": 0.0, "silence": 1405, "last": "2026-08-01 00:16:33", "status": 1}, {"rid": "A2AAAA000000013F", "dong": "노은1동", "flags": ["무보고"], "rate": 0.0, "silence": 1405, "last": "2026-09-19 20:56:36", "status": 1}, {"rid": "A2AAAA000000015C", "dong": "노은1동", "flags": ["무보고"], "rate": 0.0, "silence": 1405, "last": "2026-10-12 15:39:35", "status": 1}, {"rid": "A2AAAA0000000111", "dong": "노은2동", "flags": ["무보고"], "rate": 0.0, "silence": 1405, "last": "2026-07-19 11:11:33", "status": 1}, {"rid": "A2AAAA0000000116", "dong": "노은2동", "flags": ["무보고"], "rate": 0.0, "silence": 1405, "last": "2026-10-12 16:13:50", "status": 1}, {"rid": "A2AAAA000000011A", "dong": "노은2동", "flags": ["무보고"], "rate": 0.0, "silence": 1405, "last": "2026-06-05 00:59:31", "status": 1}, {"rid": "A2AAAA000000016E", "dong": "노은2동", "flags": ["무보고"], "rate": 0.0, "silence": 1405, "last": "2026-05-08 14:38:30", "status": 1}, {"rid": "A2AAAA000000014F", "dong": "노은2동", "flags": ["간헐"], "rate": 0.765, "silence": 90, "last": "2026-11-01 04:50:46", "status": 1}, {"rid": "A2AAAA0000000098", "dong": "상대동", "flags": ["무보고"], "rate": 0.0, "silence": 1405, "last": "2026-10-12 16:14:54", "status": 1}, {"rid": "A2AAAA000000009A", "dong": "상대동", "flags": ["무보고"], "rate": 0.0, "silence": 1405, "last": "2026-10-12 16:14:25", "status": 1}, {"rid": "A2AAAA000000026B", "dong": "상대동", "flags": ["무보고"], "rate": 0.0, "silence": 1405, "last": "2026-07-15 00:54:58", "status": 1}, {"rid": "A2AAAA0000000119", "dong": "신성동", "flags": ["무보고"], "rate": 0.0, "silence": 1405, "last": "2025-09-19 08:05:42", "status": 1}, {"rid": "A2AAAA000000014D", "dong": "신성동", "flags": ["무보고"], "rate": 0.0, "silence": 1405, "last": "2025-06-14 04:22:41", "status": 1}, {"rid": "A2AAAA000000013B", "dong": "신성동", "flags": ["저보고"], "rate": 0.082, "silence": 660, "last": "2026-11-01 04:02:32", "status": 1}, {"rid": "A2AAAA0000000001", "dong": "온천1동", "flags": ["무보고"], "rate": 0.0, "silence": 1405, "last": "2026-05-26 13:51:47", "status": 1}, {"rid": "A2AAAA0000000018", "dong": "온천1동", "flags": ["무보고"], "rate": 0.0, "silence": 1405, "last": "2025-07-17 15:29:16", "status": 1}, {"rid": "A2AAAA0000000085", "dong": "온천1동", "flags": ["무보고"], "rate": 0.0, "silence": 1405, "last": "2026-05-05 09:58:31", "status": 1}, {"rid": "A2AAAA000000000A", "dong": "온천2동", "flags": ["무보고"], "rate": 0.0, "silence": 1405, "last": "2026-08-27 14:12:18", "status": 1}, {"rid": "A2AAAA000000000C", "dong": "온천2동", "flags": ["무보고"], "rate": 0.0, "silence": 1405, "last": "2025-09-24 18:19:21", "status": 1}, {"rid": "A2AAAA0000000021", "dong": "온천2동", "flags": ["무보고"], "rate": 0.0, "silence": 1405, "last": "2026-10-12 16:13:36", "status": 1}, {"rid": "A2AAAA00000000D2", "dong": "온천2동", "flags": ["간헐"], "rate": 0.918, "silence": 40, "last": "2026-11-01 04:53:47", "status": 0}, {"rid": "A2AAAA0000000032", "dong": "원신흥동", "flags": ["무보고"], "rate": 0.0, "silence": 1405, "last": "2026-10-12 16:13:28", "status": 1}, {"rid": "A2AAAA0000000036", "dong": "원신흥동", "flags": ["무보고"], "rate": 0.0, "silence": 1405, "last": "2026-10-12 16:15:01", "status": 1}, {"rid": "A2AAAA0000000075", "dong": "원신흥동", "flags": ["무보고"], "rate": 0.0, "silence": 1405, "last": "2026-10-12 16:14:35", "status": 1}, {"rid": "A2AAAA0000000082", "dong": "원신흥동", "flags": ["무보고"], "rate": 0.0, "silence": 1405, "last": "2026-10-12 16:14:18", "status": 1}, {"rid": "A2AAAA000000008B", "dong": "원신흥동", "flags": ["무보고"], "rate": 0.0, "silence": 1405, "last": "2026-10-12 16:14:57", "status": 1}, {"rid": "A2AAAA0000000090", "dong": "원신흥동", "flags": ["무보고"], "rate": 0.0, "silence": 1405, "last": "2026-10-12 16:13:27", "status": 1}, {"rid": "A2AAAA0000000092", "dong": "원신흥동", "flags": ["무보고"], "rate": 0.0, "silence": 1405, "last": "2026-10-12 16:14:07", "status": 1}, {"rid": "A2AAAA00000000E1", "dong": "원신흥동", "flags": ["무보고"], "rate": 0.0, "silence": 1405, "last": "2026-10-12 16:14:36", "status": 1}, {"rid": "A2AAAA00000000EE", "dong": "원신흥동", "flags": ["무보고"], "rate": 0.0, "silence": 1405, "last": "2026-10-12 16:13:19", "status": 1}, {"rid": "A2AAAA0000000245", "dong": "원신흥동", "flags": ["무보고"], "rate": 0.0, "silence": 1405, "last": "2026-10-12 16:14:13", "status": 1}, {"rid": "A2AAAA0000000093", "dong": "진잠동", "flags": ["무보고"], "rate": 0.0, "silence": 1405, "last": "2026-10-12 16:14:34", "status": 1}, {"rid": "A2AAAA00000000D1", "dong": "진잠동", "flags": ["무보고"], "rate": 0.0, "silence": 1405, "last": "2026-10-12 16:13:19", "status": 1}, {"rid": "A2AAAA0000000163", "dong": "학하동", "flags": ["무보고"], "rate": 0.0, "silence": 1405, "last": "2026-10-31 04:40:12", "status": 1}], "facilities": [{"dong": "관평동", "type": "복지시설", "name": "나이팅게일 실버홈1호점", "lat": 36.42637253, "lon": 127.3930359, "station": "관평동", "km": 0.29, "outside": false}, {"dong": "관평동", "type": "복지시설", "name": "나이팅게일주간보호센터", "lat": 36.42637253, "lon": 127.3930359, "station": "관평동", "km": 0.29, "outside": false}, {"dong": "관평동", "type": "복지시설", "name": "에덴실버타운", "lat": 36.42273712, "lon": 127.4008179, "station": "관평동", "km": 0.51, "outside": false}, {"dong": "관평동", "type": "초등학교", "name": "대전용산초등학교", "lat": 36.42015397, "lon": 127.3950755, "station": "관평동", "km": 0.56, "outside": false}, {"dong": "관평동", "type": "복지시설", "name": "테크노 노인복지센터", "lat": 36.42485809, "lon": 127.3894348, "station": "관평동", "km": 0.58, "outside": false}, {"dong": "관평동", "type": "복지시설", "name": "밝은빛요양원", "lat": 36.43002319, "lon": 127.3932648, "station": "관평동", "km": 0.59, "outside": false}, {"dong": "관평동", "type": "초등학교", "name": "대전동화초등학교", "lat": 36.42280063, "lon": 127.3894687, "station": "관평동", "km": 0.64, "outside": false}, {"dong": "관평동", "type": "초등학교", "name": "대전관평초등학교", "lat": 36.424095, "lon": 127.3871878, "station": "관평동", "km": 0.79, "outside": false}, {"dong": "관평동", "type": "초등학교", "name": "대전배울초등학교", "lat": 36.4219077, "lon": 127.3841459, "station": "관평동", "km": 1.12, "outside": false}, {"dong": "관평동", "type": "복지시설", "name": "YesCare  예스케어 주간보호", "lat": 36.41651154, "lon": 127.408905, "station": "관평동", "km": 1.51, "outside": false}, {"dong": "구즉동", "type": "복지시설", "name": "명성실버대학", "lat": 36.43387985, "lon": 127.3878479, "station": "관평동", "km": 1.21, "outside": false}, {"dong": "구즉동", "type": "초등학교", "name": "대전두리초등학교", "lat": 36.4292747, "lon": 127.3823802, "station": "관평동", "km": 1.3, "outside": false}, {"dong": "구즉동", "type": "초등학교", "name": "대전송강초등학교", "lat": 36.43415321, "lon": 127.3838483, "station": "관평동", "km": 1.47, "outside": false}, {"dong": "구즉동", "type": "복지시설", "name": "노인사랑재가센터", "lat": 36.43820953, "lon": 127.3864365, "station": "관평동", "km": 1.68, "outside": false}, {"dong": "구즉동", "type": "복지시설", "name": "송강사회복지관", "lat": 36.43741608, "lon": 127.384758, "station": "관평동", "km": 1.69, "outside": false}, {"dong": "구즉동", "type": "초등학교", "name": "구즉초등학교", "lat": 36.44098571, "lon": 127.3827598, "station": "문평동", "km": 2.07, "outside": true}, {"dong": "구즉동", "type": "초등학교", "name": "대전둔곡초등학교", "lat": 36.45317499, "lon": 127.3646394, "station": "문평동", "km": 3.65, "outside": true}], "stations": [{"name": "문평동", "lat": 36.446944, "lon": 127.404722, "gu": "대덕구"}, {"name": "구성동", "lat": 36.372411, "lon": 127.373938, "gu": "유성구"}, {"name": "노은동", "lat": 36.3682, "lon": 127.3185, "gu": "유성구"}, {"name": "상대동(대전)", "lat": 36.3364108, "lon": 127.3349525, "gu": "유성구"}, {"name": "관평동", "lat": 36.425168, "lon": 127.395931, "gu": "유성구"}, {"name": "지족동", "lat": 36.376236, "lon": 127.323475, "gu": "유성구"}]};
+const FLAGS = ["무보고", "저보고", "간헐", "0 고착", "이상값"];
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
+const P = D.period, F = D.funnel;
+const low = D.dongs.filter(d => d.eff <= 1);
+
+$("meta").textContent = `대전 스마트시티 데이터허브 미세먼지 API · 수집 기간 ${P.start} ~ ${P.end} (5분 간격 단면 ${P.snaps}장) · 화면 생성 ${D.built}`;
+
+const kpi = (v, unit, l, cls = "") => `<div class="kpi ${cls}"><div class="v">${v}<small>${unit}</small></div><div class="l">${l}</div></div>`;
+$("kpis").innerHTML =
+  kpi(F.registered, "대", "API 등록 측정기") +
+  kpi(F.reported, "대", "수집 기간에 1회 이상 보고") +
+  kpi(F.effective, "대", `실효 측정기 (등록의 ${Math.round(100 * F.effective / F.registered)}%)`) +
+  kpi(F.suspect, "대", `이상 의심 (0 고착 ${D.flags["0 고착"]} · 무보고 ${D.flags["무보고"]})`) +
+  kpi(low.length, "곳", `조치 필요 동: ${low.map(d => d.dong).join(", ")}`, "alert");
+
+const maxReg = Math.max(...D.dongs.map(d => d.reg));
+$("dongs").innerHTML = D.dongs.map(d => {
+  const tags = [d.eff <= 1 ? '<span class="tag act">조치 필요</span>' : "",
+    d.zero ? `<span class="tag">0 고착 ${d.zero}</span>` : "", d.nr ? `<span class="tag">무보고 ${d.nr}</span>` : ""].join("");
+  return `<div class="dong" title="2022 목록 ${d.old}대(기기 단위 연결 불가) · 초등학교 ${d.school} · 복지시설 ${d.welfare}">
+    <span>${esc(d.dong)}</span>
+    <div class="bar"><div class="reg" style="width:${100 * d.reg / maxReg}%"></div><div class="eff" style="width:${100 * d.eff / maxReg}%"></div></div>
+    <span class="num"><b>${d.eff}</b> / ${d.reg}대</span><span class="tags">${tags}</span></div>`;
+}).join("");
+
+// 지도: 시설과 가장 가까운 측정소
+const map = L.map("map", {scrollWheelZoom: false});
+L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {maxZoom: 18,
+  attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'}).addTo(map);
+const st = Object.fromEntries(D.stations.map(s => [s.name, s]));
+const pts = [];
+D.facilities.forEach(f => {
+  const s = st[f.station];
+  L.polyline([[f.lat, f.lon], [s.lat, s.lon]], {color: "#52514e", weight: 1.5, dashArray: "4 4", opacity: .7}).addTo(map);
+  L.circleMarker([f.lat, f.lon], {radius: 6, color: "#fcfcfb", weight: 2, fillOpacity: 1,
+    fillColor: f.type === "초등학교" ? "#2a78d6" : "#eb6834"})
+   .bindTooltip(`${esc(f.name)}<br>${esc(f.dong)} · ${esc(f.station)} 측정소 ${f.km}km`).addTo(map);
+  pts.push([f.lat, f.lon], [s.lat, s.lon]);
+});
+D.stations.forEach(s => {
+  L.marker([s.lat, s.lon], {icon: L.divIcon({className: "", iconSize: [12, 12],
+    html: '<div style="width:12px;height:12px;background:#0b0b0b;border:2px solid #fcfcfb;border-radius:2px"></div>'})})
+   .bindTooltip(`${esc(s.name)} 측정소 (${esc(s.gu)})`, {permanent: true, direction: "right", offset: [6, 0]}).addTo(map);
+});
+map.fitBounds(pts, {padding: [24, 24]});
+
+// 이상 의심 목록: 동·판정 필터와 점검표 CSV
+const state = {dong: "", flags: new Set()};
+$("tools").innerHTML = `<select id="fd"><option value="">전체 행정동</option>${[...new Set(D.suspects.map(s => s.dong))].sort()
+  .map(d => `<option>${esc(d)}</option>`).join("")}</select>` +
+  FLAGS.filter(f => D.flags[f]).map(f => `<label><input type="checkbox" value="${f}">${f} ${D.flags[f]}</label>`).join("") +
+  `<button id="csv">점검표 CSV 내려받기</button>`;
+const rows = () => D.suspects.filter(s => (!state.dong || s.dong === state.dong) &&
+  (!state.flags.size || s.flags.some(f => state.flags.has(f))));
+function render() {
+  const r = rows();
+  $("sus-title").textContent = `이상 의심 측정기 (${r.length} / ${D.suspects.length}대)`;
+  $("sus").innerHTML = `<thead><tr><th>행정동</th><th>측정기 ID</th><th>판정</th><th class="r">보고율</th>
+    <th class="r">최장 무갱신</th><th>마지막 측정시각</th><th class="r">상태값</th></tr></thead><tbody>` +
+    r.map(s => `<tr><td>${esc(s.dong)}</td><td>${esc(s.rid)}</td><td>${s.flags.map(f => `<span class="tag">${f}</span>`).join("")}</td>
+      <td class="r">${Math.round(100 * s.rate)}%</td><td class="r">${s.rate ? s.silence + "분" : "-"}</td>
+      <td>${esc(s.last)}</td><td class="r">${s.status}</td></tr>`).join("") + "</tbody>";
+}
+$("fd").onchange = e => { state.dong = e.target.value; render(); };
+$("tools").querySelectorAll("input").forEach(i => i.onchange = () => {
+  i.checked ? state.flags.add(i.value) : state.flags.delete(i.value); render(); });
+$("csv").onclick = () => {
+  const q = v => `"${String(v).replace(/"/g, '""')}"`;
+  const lines = [["행정동", "측정기ID", "판정", "보고율", "최장무갱신분", "마지막측정시각", "상태값"].join(",")]
+    .concat(rows().map(s => [s.dong, s.rid, s.flags.join("/"), s.rate, s.silence, s.last, s.status].map(q).join(",")));
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob(["﻿" + lines.join("\n")], {type: "text/csv"}));
+  a.download = `측정기점검표_${P.end.slice(0, 10)}.csv`; a.click();
+};
+// 주소 뒤에 #flag=무보고&dong=원신흥동 처럼 붙이면 거른 화면으로 열린다(공유·캡처용)
+const h = new URLSearchParams(location.hash.slice(1));
+if (h.get("dong")) { state.dong = h.get("dong"); $("fd").value = state.dong; }
+h.getAll("flag").forEach(f => { state.flags.add(f); const i = $("tools").querySelector(`input[value="${f}"]`); if (i) i.checked = true; });
+render();
+
+$("des").innerHTML = `<thead><tr><th>행정동</th><th>유형</th><th>시설명</th><th>안내할 국가측정소</th><th class="r">거리</th></tr></thead><tbody>` +
+  D.facilities.map(f => `<tr><td>${esc(f.dong)}</td><td>${esc(f.type)}</td><td>${esc(f.name)}</td>
+    <td>${esc(f.station)}${f.outside ? " (유성구 밖)" : ""}</td><td class="r">${f.km.toFixed(2)}km</td></tr>`).join("") + "</tbody>";
+
+$("foot").innerHTML = `판정 규칙: 무보고(측정시각이 한 번도 바뀌지 않음), 저보고(보고율 0% 초과 50% 미만), 간헐(보고율 50% 이상이면서 30분 이상 연속 무갱신),
+  0 고착(PM10이 0보다 큰 측정값의 95% 이상에서 PM2.5가 0), 이상값(미래 측정시각 또는 500µg/m³ 초과). 허브 전체가 멈춘 간격 ${P.stalled}개와 15분을 넘는 수집 공백 ${P.gaps}개는 보고율 계산에서 뺐습니다.<br>
+  출처: 대전광역시 스마트시티 데이터허브, 한국환경공단 에어코리아(공공누리 제3유형), 유성구 노인 및 장애인 복지시설 현황, 한국교육시설안전원 초중등학교위치. 지도 © OpenStreetMap contributors.`;
+</script>
+</body>
+</html>

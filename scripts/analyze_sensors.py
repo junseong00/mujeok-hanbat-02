@@ -136,10 +136,10 @@ def selftest():
 
 
 # ---------- 데이터 읽기 ----------
-def load_snapshots(until=None):
+def load_snapshots(until=None, since=None):
     rows = []
     files = sorted((S / "djhub" / "snapshots").glob("*.json"))
-    for i, f in enumerate(f for f in files if until is None or f.stem <= until):
+    for i, f in enumerate(f for f in files if (until is None or f.stem <= until) and (since is None or f.stem >= since)):
         stamp = dt.datetime.strptime(f.stem, "%Y%m%d_%H%M")
         for x in json.loads(f.read_text())["resultList"]:
             rows.append((i, stamp, x["resource_id"], x["date"], x["valuePm25"], x["valuePm10"],
@@ -266,6 +266,42 @@ def plot_all(ys, dong, gp):
 
 
 # ---------- 출력 ----------
+def load_points():
+    return pd.DataFrame(ac.load_points(), columns=["type", "name", "lat", "lon", "dong"])
+
+
+def load_stations():
+    """국가측정소(대전·세종): (이름, 위도, 경도, 구). 측정소정보 API 의 dmX 는 위도, dmY 는 경도다."""
+    st = []
+    for f in sorted((S / "airkorea").glob("stations_*.json")):
+        for it in json.loads(f.read_text())["items"]:
+            gu = next((w for w in it["addr"].split()[1:3] if w.endswith("구")), it["addr"].split()[0])
+            st.append((it["stationName"], float(it["dmX"]), float(it["dmY"]), gu))
+    return st
+
+
+def dong_table(ys, old_ys, pts):
+    """유성구 행정동별 2022 목록·API 등록·보고·실효 대수와 대상 시설 수."""
+    tgt = pts.groupby(["dong", "type"]).size().unstack(fill_value=0)
+    rows = []
+    for d in YUSEONG:
+        g = ys[ys["dong"] == d]
+        rows.append([d, int((old_ys["행정동"] == d).sum()), len(g), int((~g["무보고"]).sum()),
+                     int((~g["이상 의심"]).sum()), int(g["무보고"].sum()), int(g["0 고착"].sum())]
+                    + [int(tgt.at[d, c]) if d in tgt.index and c in tgt.columns else 0
+                       for c in ("초등학교", "복지시설", "배출사업장")])
+    return pd.DataFrame(rows, columns=["행정동", "2022 목록", "API 등록", "보고", "실효", "무보고", "0 고착",
+                                       "초등학교", "복지시설", "배출사업장"]).sort_values("실효")
+
+
+def designation(pts, low, st):
+    """대체 정보원 지정표: low 동의 초등학교·복지시설마다 가장 가까운 국가측정소와 직선거리."""
+    fac = pts[pts["dong"].isin(low) & pts["type"].isin(["초등학교", "복지시설"])].sort_values(["dong", "type"])
+    near = [min(((ac.haversine(r.lat, r.lon, la, lo), nm, gu) for nm, la, lo, gu in st)) for r in fac.itertuples()]
+    return fac.assign(station=[n for _, n, _ in near], km=[round(d, 2) for d, _, _ in near],
+                      outside=["예" if g != "유성구" else "" for _, _, g in near]).sort_values(["dong", "km"])
+
+
 def md_table(df):
     cols = list(df.columns)
     lines = ["| " + " | ".join(map(str, cols)) + " |", "|" + "---|" * len(cols)]
@@ -335,31 +371,13 @@ def main(until=None):
               md_table(pd.DataFrame(rows, columns=["마지막 측정일", "대수", "행정동별 대수"])), ""]
 
     # 4. 동별 명목 대 실효
-    pts = pd.DataFrame(ac.load_points(), columns=["type", "name", "lat", "lon", "dong"])
-    tgt = pts.groupby(["dong", "type"]).size().unstack(fill_value=0)
-    rows = []
-    for d in YUSEONG:
-        g = ys[ys["dong"] == d]
-        rows.append([d, int((old_ys["행정동"] == d).sum()), len(g), int((~g["무보고"]).sum()),
-                     int((~g["이상 의심"]).sum()), int(g["무보고"].sum()), int(g["0 고착"].sum())]
-                    + [int(tgt.at[d, c]) if d in tgt.index and c in tgt.columns else 0
-                       for c in ("초등학교", "복지시설", "배출사업장")])
-    dong = pd.DataFrame(rows, columns=["행정동", "2022 목록", "API 등록", "보고", "실효", "무보고", "0 고착",
-                                       "초등학교", "복지시설", "배출사업장"]).sort_values("실효")
+    pts = load_points()
+    dong = dong_table(ys, old_ys, pts)
     L += ["## 4. 행정동별 명목 대 실효", "",
           "2022 목록과 API는 기기 단위로 연결되지 않는다. 두 열은 서로 다른 시점의 독립된 대수이고, 같은 기기인지 확인할 수 없다.", "",
           md_table(dong), ""]
     low = dong.loc[dong["실효"] <= 1, "행정동"].tolist()
-    fac = pts[pts["dong"].isin(low) & pts["type"].isin(["초등학교", "복지시설"])].sort_values(["dong", "type"])
-    # 대체 정보원 지정표: 시설마다 가장 가까운 국가측정소(대전·세종 21곳)와 거리
-    st = []
-    for f in sorted((S / "airkorea").glob("stations_*.json")):
-        for it in json.loads(f.read_text())["items"]:
-            gu = next((w for w in it["addr"].split()[1:3] if w.endswith("구")), it["addr"].split()[0])
-            st.append((it["stationName"], float(it["dmX"]), float(it["dmY"]), gu))  # dmX 위도, dmY 경도
-    near = [min(((ac.haversine(r.lat, r.lon, la, lo), nm, gu) for nm, la, lo, gu in st)) for r in fac.itertuples()]
-    fac = fac.assign(station=[n for _, n, _ in near], km=[round(d, 2) for d, _, _ in near],
-                     outside=["예" if g != "유성구" else "" for _, _, g in near]).sort_values(["dong", "km"])
+    fac = designation(pts, low, load_stations())
     L += [f"**대체 정보원 지정표: 실효 측정기가 1대 이하인 동의 취약시설 ({', '.join(low)})**", "",
           "가장 가까운 국가측정소(에어코리아 측정소정보 좌표)까지의 직선거리. 학교의 행정동은 인접 사업체 좌표로 추정한 값이다.", "",
           md_table(fac[["dong", "type", "name", "station", "km", "outside"]].rename(columns={
