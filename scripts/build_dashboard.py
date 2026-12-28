@@ -6,7 +6,7 @@
   --prev: 지난 점검 구간. 이상 의심 측정기마다 신규·계속을, 지난 점검의 이상 의심 가운데 벗어난 측정기를 해제로 표시한다(대전시의 수리·복구와는 다른 뜻).
   --check: 화면에 넣은 수치가 docs/generated/sensors.md 와 같은지 확인한다(--until 20261101_0455 일 때.
            --prev 를 주면 지난 점검 구간이 --until 20261101_0455 구간이어야 한다).
-주소 뒤 해시: #flag=무보고&dong=관평동 (목록 거르기), &open=<측정기 ID> (보고 이력 펼치기), #notice (점검 통보문 초안 시안).
+주소 뒤 해시: #flag=무보고&dong=관평동 (목록 거르기), &open=<측정기 ID> (보고 이력 펼치기), #notice (점검 통보문 초안 시안), #notice&demo (발표 녹화용 시연).
 """
 import datetime as dt
 import json
@@ -437,6 +437,26 @@ function notice() {
   $("chk").innerHTML = `<p><span class="ok">✓</span> 수치와 측정기 ID ${$("notice").querySelectorAll(".paper mark").length}곳은 모두 판정 결과에서 채웠습니다.</p>
     <p><span class="ok">✓</span> 요청 사항 반영: 구즉동 먼저 · 현장 확인 요청 · 11월 말 회신 · 0 고착 쉬운 설명</p>
     <p><span class="wa">!</span> 요청 사항의 '고장'은 원인이 확인되지 않아 '이상 의심'으로 바꿔 썼습니다.</p>`;
+  if (h.has("demo")) demo();
+}
+// 발표 녹화용 시연(#notice&demo): 요청 사항을 비워 두고, 'AI 초안 작성'을 누르면 같은 예시 문안을 문단 단위로 차례로 보여 준다. AI는 부르지 않는다
+function demo() {
+  const N = $("notice"), ta = N.querySelector("textarea");
+  document.querySelector("header").style.display = "none";  // 통보문 카드 전체가 한 화면(1536×864)에 들어오게 한다
+  ta.value = ""; ta.placeholder = "예: 구즉동 먼저, 현장 확인 요청, 11월 말 회신";
+  const parts = [...N.querySelectorAll(".paper > .hd, .paper > p")], tail = [N.querySelector(".paper + p.key"), ...$("chk").children];
+  [...parts, ...tail].forEach(e => e.style.visibility = "hidden");
+  $("chk").style.visibility = "hidden";
+  const tag = document.createElement("div");
+  tag.textContent = "시연 화면(예시 문안)";
+  tag.style.cssText = "position:fixed;right:18px;bottom:16px;padding:6px 12px;border-radius:6px;background:rgba(11,11,11,.78);color:#fff;font-size:13px;font-weight:600;z-index:9999";
+  document.body.append(tag);
+  N.querySelector(".btn.pri").onclick = () => {
+    parts.forEach((e, i) => setTimeout(() => e.style.visibility = "visible", 400 + 450 * i));
+    const t0 = 400 + 450 * parts.length;
+    setTimeout(() => { $("chk").style.visibility = "visible"; }, t0);
+    tail.forEach((e, i) => setTimeout(() => e.style.visibility = "visible", t0 + 500 * i));
+  };
 }
 if (h.has("notice")) { document.body.classList.add("notice"); notice(); }
 

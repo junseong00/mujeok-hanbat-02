@@ -1,0 +1,65 @@
+% 발표 자료 '분석 과정 개요' 흐름도. build_slides.py 가 xelatex 으로 컴파일해 PNG 로 넣는다.
+\documentclass[tikz,border=6pt,12pt]{standalone}
+\usepackage{fontspec}
+\usepackage{kotex}
+\setmainfont{Noto Sans CJK KR}
+\usetikzlibrary{positioning,arrows.meta,fit,backgrounds,shadows,calc}
+\definecolor{acc}{HTML}{617995}
+\definecolor{mid}{HTML}{787878}
+\definecolor{lite}{HTML}{EEF2F7}
+\tikzset{
+  box/.style={draw, line width=0.7pt, fill=white, minimum height=1.25cm, minimum width=2.6cm,
+              inner sep=6pt, align=center, font=\Large},
+  sub/.style={font=\large, text=mid},
+  arr/.style={-{Stealth[length=2.4mm,width=1.8mm]}, line width=0.7pt},
+  stage/.style={draw=mid, densely dashed, line width=0.45pt, inner xsep=9pt, inner ysep=10pt},
+  stitle/.style={font=\Large\bfseries, anchor=south west, inner sep=2pt},
+  node distance=6mm and 7mm,
+}
+\begin{document}
+\begin{tikzpicture}
+  % 1 수집
+  \node[box] (api) {데이터허브 API};
+  \node[box, right=of api] (col) {5분 간격 수집};
+  \node[box, right=of col, double copy shadow={shadow xshift=3pt, shadow yshift=-3pt}] (snap) {수집 기록 287회};
+
+  % 2 판정
+  \node[box, right=12mm of snap, minimum width=3.3cm] (rule)
+    {측정기별 판정};
+  \node[box, draw=acc, line width=1.1pt, text=acc, right=11mm of rule, yshift=9mm, minimum width=4.0cm] (ok) {실효 70대};
+  \node[box, right=11mm of rule, yshift=-9mm, minimum width=4.0cm, fill=lite] (sus) {이상 의심 52대};
+
+  % 3 결합
+  \node[box, right=16mm of sus, yshift=9mm, minimum width=3.6cm] (join) {동별 이상 진단};
+  \node[box, below=10mm of join, minimum width=3.6cm, densely dotted] (ext) {공공데이터};
+
+  % 4 조치
+  \node[box, right=16mm of join, yshift=9mm, minimum width=3.3cm] (act) {자치구 조치};
+  \node[box, right=16mm of join, yshift=-9mm, minimum width=3.3cm] (tool) {점검 도구};
+
+  % 화살표
+  \draw[arr] (api) -- (col);
+  \draw[arr] (col) -- (snap);
+  \draw[arr] ($(snap.east)+(3pt,0)$) -- (rule);
+  \draw[arr] (rule.east) -- ++(4mm,0) |- (ok.west);
+  \draw[arr] (rule.east) -- ++(4mm,0) |- (sus.west);
+  \draw[arr] (ok.east) -- ++(10mm,0) |- (join.west);
+  \draw[arr] (sus.east) -- ++(10mm,0) |- (join.west);
+  \draw[arr] (ext) -- (join);
+  \draw[arr] (join.east) -- ++(10mm,0) |- (act.west);
+  \draw[arr] (join.east) -- ++(10mm,0) |- (tool.west);
+  % 단계 테두리: 네 단계의 위아래를 맞춘다
+  \coordinate (top) at ($(ok.north)+(0,7mm)$);
+  \coordinate (bot) at (ext.south);
+  \begin{scope}[on background layer]
+    \node[stage, fit=(api)(snap)(api.west |- top)(api.west |- bot)] (s1) {};
+    \node[stage, fit=(rule)(ok)(sus)(rule.west |- top)(rule.west |- bot)] (s2) {};
+    \node[stage, fit=(join)(ext)(join.west |- top)(join.west |- bot)] (s3) {};
+    \node[stage, fit=(act)(tool)(act.west |- top)(act.west |- bot)] (s4) {};
+  \end{scope}
+  \draw[arr, densely dashed, acc] (tool.south) -- (tool.south |- s4.south) -- ++(0,-7mm)
+    -| node[pos=0.25, below, sub, text=acc] {월간 재점검} (col.south |- s1.south);
+  \foreach \s/\t in {s1/① 수집, s2/② 판정, s3/③ 결합, s4/④ 조치}
+    \node[stitle] at (\s.north west) {\t};
+\end{tikzpicture}
+\end{document}
