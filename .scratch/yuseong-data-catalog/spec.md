@@ -27,7 +27,7 @@ Status: ready-for-agent
 8. **메타데이터 깊이:** 기본 항목은 모든 행에 채운다. 심화 항목(`key_columns`, `row_count`, `time_range`, `quality_notes`)은 대표 데이터셋에서만 실측한다. 다른 행은 공식 메타데이터에 값이 있을 때만 적고, 없으면 `UNKNOWN`으로 둔다. 확인하지 않은 값은 절대 추측해서 채우지 않는다.
 9. **대표 데이터셋 역할:** ① 유성구 제공 데이터, ② 공간 결합의 기준(행정동 인구·경계·코드), ③ 3번 결합 후보(사회적 약자), ④ 4번 결합 후보(환경), ⑤ 분석 가치가 높은 유성구 추출 데이터(선택). 1일차가 끝나면 메인 세션이 역할별 후보 1~2개를 제안하고, 사용자가 승인하면 확정한다.
 10. **실행 주체:** 포털 조사처럼 반복하는 작업은 herdr codex 워커가 맡는다. codex가 한도에 걸려 멈추면 상황을 보고하고 기다린다. 남은 작업을 Claude 워커나 메인 세션으로 옮기지 않는다.
-11. **Git:** 로컬 저장소만 사용한다. `.env`, `data/`, `.venv/`, `*.hwp`는 커밋하지 않는다. 데이터의 무결성 정보(SHA-256, 바이트 수, 행 수)는 `verification.csv`에 기록한다.
+11. **Git:** `.env`, `.venv/`, `*.hwp`는 커밋하지 않는다. (2026-12-28 변경: 팀 공동 작업을 위해 비공개 GitHub 저장소를 사용하고 `data/`도 커밋한다.) 데이터의 무결성 정보(SHA-256, 바이트 수, 행 수)는 `verification.csv`에 기록한다.
 
 ## 3. 접근 정책 (계획서에서 의도적으로 벗어난 부분 포함)
 
@@ -98,7 +98,7 @@ Status: ready-for-agent
 
 ### 2일차 이후 산출물 (메인 세션)
 
-`data/samples/`(커밋하지 않음), `docs/data_quality.md`, `docs/data_relationships.md`, `docs/research_candidates.md`, `README.md`
+`data/samples/`, `docs/data_quality.md`, `docs/data_relationships.md`, `docs/research_candidates.md`, `README.md`
 
 ## 5. 통과 기준
 

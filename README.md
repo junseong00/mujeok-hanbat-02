@@ -25,7 +25,7 @@ uv pip install --python .venv/bin/python -r requirements.txt
 cp .env.example .env   # 인증키 입력. .env 는 커밋하지 않습니다.
 
 .venv/bin/python scripts/sweep_datagokr.py            # 유성구 제공 데이터 목록과 메타데이터 갱신 (약 11분)
-.venv/bin/python -I scripts/fetch_samples.py          # 대표 데이터셋 원본을 data/samples/ 에 받음
+.venv/bin/python -I scripts/fetch_samples.py          # 대표 데이터셋 원본을 data/samples/ 에 다시 받음 (저장소에 이미 있으므로 갱신할 때만)
 .venv/bin/python -I scripts/profile_samples.py > docs/generated/profile.md
 .venv/bin/python scripts/validate_catalog.py          # 카탈로그 규칙 검사 (--selftest 로 검사기 자체 확인)
 ```
@@ -36,4 +36,4 @@ cp .env.example .env   # 인증키 입력. .env 는 커밋하지 않습니다.
 - **파일 데이터:** 공공데이터포털 상세 페이지가 쓰는 공식 다운로드 절차를 그대로 따릅니다. 다운로드 정보를 요청하고, 호출 한도를 확인한 뒤, 파일을 받습니다. 한도 확인 단계에서 CAPTCHA가 요구되면 우회하지 않고 `RESTRICTED`로 기록한 뒤 멈춥니다.
 - **오픈API:** `.env`의 키로 호출합니다. 키는 출력하거나 로그·CSV·커밋에 남기지 않으며, 기록에 남는 URL에서는 `***`로 가립니다.
 - **요청 예절:** 모든 요청 사이에 3초 이상 간격을 두고, 재귀적으로 수집하지 않습니다. User-Agent는 `yuseong-data-catalog/0.1`을 씁니다. 자세한 접근 정책은 spec 3절에 있습니다.
-- **저장:** 원본 데이터(`data/`)는 커밋하지 않습니다. 대신 SHA-256, 바이트 수, 행 수를 `verification.csv`에 기록해서 같은 파일인지 확인할 수 있게 합니다.
+- **저장:** 팀원이 같은 자료로 작업하도록 원본 데이터(`data/`)를 비공개 저장소에 함께 커밋합니다. 원본은 수정하지 않으며, SHA-256, 바이트 수, 행 수를 `verification.csv`에 기록해서 같은 파일인지 확인할 수 있게 합니다. 에어코리아 자료(한국환경공단)는 공공누리 제3유형(출처표시, 변경금지)이므로, 저장소를 공개로 바꾸기 전에 이용 조건을 다시 확인합니다.
