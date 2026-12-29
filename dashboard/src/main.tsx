@@ -1,13 +1,12 @@
 import { useEffect, useState, useRef } from 'react'
 import { createRoot } from 'react-dom/client'
-import { CalendarDays, ChevronDown, Download, Check, Clock3, BookOpen } from 'lucide-react'
+import { CalendarDays, ChevronDown, Check, Clock3, BookOpen } from 'lucide-react'
 import {
   pages,
   period,
   rules,
   flags,
   formatFlag,
-  exportDevices,
   type Data,
   type MapData,
   type Navigate,
@@ -18,14 +17,16 @@ import { Dashboard } from './Dashboard'
 import { Devices, Facilities } from './Inspection'
 import { Notices, Records } from './Cases'
 import { Navigation, nav, DownloadFeedback } from './Navigation'
+import { Exports } from './motion'
 import './style.css'
+import './motion.css'
 
 const headings = ['미세먼지 측정망 현황', '측정기 점검', '취약시설 안내', '점검 통보문 작성', '조치 이력']
 function getRoute() {
   const [raw, str] = location.hash.slice(1).split('?')
   const q = new URLSearchParams(str)
   const page = pages.includes(raw as Page) ? (raw as Page) : 'dashboard'
-  return { page, q, index: q.get('round') === '1' ? 0 : 1 }
+  return { page, q, direction: 0, index: q.get('round') === '1' ? 0 : 1 }
 }
 function App({ data, map }: { data: Data; map: MapData }) {
   usePressFeedback()
@@ -48,7 +49,11 @@ function App({ data, map }: { data: Data; map: MapData }) {
   }
   useEffect(() => {
     const update = () => {
-      setRoute(getRoute())
+      const next = getRoute()
+      setRoute((old) => ({
+        ...next,
+        direction: Math.sign(pages.indexOf(next.page) - pages.indexOf(old.page) || next.index - old.index),
+      }))
       setGuide(false)
 
       setCalendar(false)
@@ -72,7 +77,7 @@ function App({ data, map }: { data: Data; map: MapData }) {
     }
   }, [])
   useEffect(() => {
-    document.title = nav[pos] + ' · 유성에어'
+    document.title = nav[pos] + ' · 유성에어 v2'
   }, [pos])
   const props = { data, s, prev, index, q, go }
   return (
@@ -127,16 +132,15 @@ function App({ data, map }: { data: Data; map: MapData }) {
                     </div>
                   )}
                 </div>
-                {page === 'dashboard' && (
-                  <button className="btn primary" onClick={() => exportDevices(s, s.devices, prev)}>
-                    <Download />
-                    점검표 내보내기
-                  </button>
-                )}
+                {page === 'dashboard' && <Exports key={index} s={s} prev={prev} />}
               </div>
             )}
           </div>
-          <div className="page" key={page + q.toString() + ':' + searchRevision}>
+          <div
+            className="page"
+            data-direction={route.direction}
+            key={page + q.toString() + ':' + searchRevision}
+          >
             {page === 'dashboard' && <Dashboard {...props} map={map} guide={() => setGuide(true)} />}
             {page === 'devices' && <Devices {...props} />}
             {page === 'facilities' && <Facilities {...props} />}

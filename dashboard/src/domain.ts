@@ -56,6 +56,7 @@ export type Survey = {
 }
 export type Data = { surveys: Survey[]; facilities: Facility[]; stations: Station[]; commit: string }
 export type RecordItem = {
+  trashed: boolean
   id: number
   round: number
   dong: string
@@ -166,11 +167,16 @@ export function nearestAvailable(f: Facility, s: Survey, stations: Station[]) {
     .map((p) => ({ name: p.name, km: distance(p), last: s.hourly[p.name].at(-1)! }))
     .sort((a, b) => a.km - b.km)[0]
 }
-export async function api<T>(path: string, body?: unknown): Promise<T> {
+export async function api<T>(path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
   const r = await fetch(
     '/api/' + path,
     body
-      ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }
+      ? {
+          method: 'POST',
+          signal,
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        }
       : {},
   )
   if (!r.ok || !r.headers.get('Content-Type')?.includes('application/json'))

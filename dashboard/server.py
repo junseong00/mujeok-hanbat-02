@@ -19,7 +19,7 @@ import writer
 
 ROOT = Path(__file__).resolve().parent
 DIST = ROOT / "dist"
-PORT = int(os.getenv("AIR_PORT", "8173"))
+PORT = int(os.getenv("AIR_PORT", "8174"))
 DB = Path(os.getenv("AIR_DB", ROOT / "var" / "history.sqlite3"))
 KST = dt.timezone(dt.timedelta(hours=9))
 os.umask(0o077)
@@ -29,7 +29,25 @@ with closing(sqlite3.connect(DB)) as db:
     db.execute(
         "CREATE TABLE IF NOT EXISTS actions(id INTEGER PRIMARY KEY, created TEXT NOT NULL, data TEXT NOT NULL)"
     )
+    db.execute("CREATE TABLE IF NOT EXISTS trash(action_id INTEGER PRIMARY KEY REFERENCES actions(id))")
     db.commit()
+
+
+def set_trashed(data):
+    if type(data) is not dict or type(data.get("id")) is not int or type(data.get("trashed")) is not bool:
+        raise ValueError()
+    item = data["id"]
+    if not 0 < item < 2**63:
+        raise ValueError()
+    with closing(sqlite3.connect(DB)) as db:
+        if not db.execute("SELECT 1 FROM actions WHERE id = ?", (item,)).fetchone():
+            raise ValueError()
+        if data["trashed"]:
+            db.execute("INSERT OR IGNORE INTO trash(action_id) VALUES (?)", (item,))
+        else:
+            db.execute("DELETE FROM trash WHERE action_id = ?", (item,))
+        db.commit()
+    return {"id": item, "trashed": data["trashed"]}
 
 
 @lru_cache(maxsize=1)
@@ -296,8 +314,16 @@ class Handler(BaseHTTPRequestHandler):
         name = urlparse(self.path).path
         if name == "/api/actions":
             with closing(sqlite3.connect(DB)) as db:
-                rows = db.execute("SELECT id,created,data FROM actions ORDER BY id DESC")
-                return self.reply(200, [dict(id=i, created=t, **json.loads(s)) for i, t, s in rows])
+                rows = db.execute(
+                    "SELECT a.id,a.created,a.data,t.action_id FROM actions a "
+                    "LEFT JOIN trash t ON t.action_id=a.id "
+                    "WHERE t.action_id IS NULL OR ? ORDER BY a.id DESC",
+                    (urlparse(self.path).query == "include=trash",),
+                )
+                return self.reply(200, [
+                    dict(id=i, created=t, trashed=removed is not None, **json.loads(s))
+                    for i, t, s, removed in rows
+                ])
         if name == "/api/model":
             return self.reply(200, {"available": writer.available(), "name": writer.model_name()})
         path = (DIST / (name.lstrip("/") or "index.html")).resolve()
@@ -328,6 +354,8 @@ class Handler(BaseHTTPRequestHandler):
             if not 0 < size < 100000:
                 return self.reply(413, {})
             d = json.loads(self.rfile.read(size))
+            if self.path == "/api/actions/trash":
+                return self.reply(200, set_trashed(d))
             devices = check_case(d)
             if self.path == "/api/actions":
                 return self.reply(201, save(d, devices))

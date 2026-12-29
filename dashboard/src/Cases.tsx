@@ -1,5 +1,9 @@
 import { useEffect, useState, useRef } from 'react'
 import {
+  Trash2,
+  Undo2,
+  X,
+  ArchiveRestore,
   Sparkles,
   Save,
   CheckCircle2,
@@ -11,7 +15,8 @@ import {
   LoaderCircle,
 } from 'lucide-react'
 import { type Props, Evidence } from './Inspection'
-import { Select, SearchBox, Modal, Badge, Empty } from './ui'
+import { useRows } from './motion'
+import { Segments, Select, SearchBox, Modal, Badge, Empty } from './ui'
 import {
   api,
   type Device,
@@ -31,17 +36,17 @@ type Draft = {
   message: string
   model: string
 }
-function useRecords() {
+function useRecords(includeTrash = false) {
   const [items, load] = useState<RecordItem[]>([])
   const [error, setError] = useState(false)
   const [loading, setLoading] = useState(true)
   useEffect(() => {
-    api<RecordItem[]>('actions')
+    api<RecordItem[]>(includeTrash ? 'actions?include=trash' : 'actions')
       .then(load)
       .catch(() => setError(true))
       .finally(() => setLoading(false))
-  }, [])
-  return { items, error, loading }
+  }, [includeTrash])
+  return { items, error, loading, load }
 }
 export function Notices({ data, index, s, prev, q, go }: Props) {
   const firstDong = s.districts.find((d) => q.get('dong') === d.dong)?.dong ?? s.districts[0].dong
@@ -67,7 +72,14 @@ export function Notices({ data, index, s, prev, q, go }: Props) {
     clearTimeout(verifyTimer.current)
     revision.current++
   }
-  useEffect(() => cancelCheck, [])
+  const request = useRef<AbortController>(undefined)
+  useEffect(
+    () => () => {
+      cancelCheck()
+      request.current?.abort()
+    },
+    [],
+  )
   const { items } = useRecords()
   const records = items.filter((v) => v.dong === dong && v.round === index + 1)
   useEffect(() => {
@@ -141,12 +153,19 @@ export function Notices({ data, index, s, prev, q, go }: Props) {
     wait(ai ? 'ai' : 'form')
     report('')
     review(false)
+    const controller = new AbortController()
+    request.current = controller
     try {
-      showDraft(await api<Draft>('draft', { ...base, ai }))
+      const result = await api<Draft>('draft', { ...base, ai }, controller.signal)
+      if (!controller.signal.aborted) showDraft(result)
     } catch {
-      report('초안을 불러오지 못했습니다. 서버 연결과 선택한 점검 대상을 확인하세요.')
+      if (!controller.signal.aborted)
+        report('초안을 불러오지 못했습니다. 서버 연결과 선택한 점검 대상을 확인하세요.')
     } finally {
-      wait('')
+      if (request.current === controller) {
+        request.current = undefined
+        wait('')
+      }
     }
   }
   async function save(withDoc: boolean) {
@@ -329,6 +348,11 @@ export function Notices({ data, index, s, prev, q, go }: Props) {
             {busy === 'ai'
               ? '담당자 메모를 바탕으로 요청 문단을 작성하고 검증하고 있습니다.'
               : '점검 근거를 불러오고 있습니다.'}
+            {busy === 'ai' && (
+              <button className="btn" onClick={() => request.current?.abort()}>
+                <X /> 작성 취소
+              </button>
+            )}
           </Empty>
         ) : draft ? (
           <>
@@ -437,28 +461,68 @@ export function Notices({ data, index, s, prev, q, go }: Props) {
 }
 
 export function Records({ data, s, q, go }: Props) {
-  const { items, error, loading } = useRecords()
+  const { items, error, loading, load } = useRecords(true)
+  const [view, setView] = useState('조치 이력')
+  const trash = view === '휴지통'
+  const rows = useRows(0, view)
+  const [undo, setUndo] = useState<RecordItem>()
+  const [saving, save] = useState(false)
+  const [issue, warn] = useState('')
+  async function move(item: RecordItem, trashed: boolean) {
+    if (saving) return
+    save(true)
+    warn('')
+    try {
+      await api('actions/trash', { id: item.id, trashed })
+      load((prev) => prev.map((r) => (r.id === item.id ? { ...r, trashed } : r)))
+      setUndo(trashed ? item : undefined)
+      open(undefined)
+    } catch {
+      warn('이력 변경을 저장하지 못했습니다. 서버 연결을 확인해 주세요.')
+    } finally {
+      save(false)
+    }
+  }
   const [filter, setFilter] = useState(q.get('dong') || '전체 행정동')
   const [round, choose] = useState(q.get('dong') ? q.get('round') + '차 점검' : '전체 기간')
   const [term, search] = useState('')
   const [item, open] = useState<RecordItem>()
   const list = items.filter(
     (i) =>
+      i.trashed === trash &&
       (filter === '전체 행정동' || i.dong === filter) &&
       (round === '전체 기간' || round === i.round + '차 점검') &&
       [i.kind, ...i.ids, i.memo, i.document].join(' ').toLowerCase().includes(term.trim().toLowerCase()),
   )
   return (
     <>
-      {items.some((i) => String(i.id) === q.get('saved')) && (
+      {!trash && items.some((i) => !i.trashed && String(i.id) === q.get('saved')) && (
         <div className="message success" role="status">
           <CheckCircle2 />
           조치 이력을 저장했습니다.
         </div>
       )}
+      {issue && !item && (
+        <div className="message warn" role="alert">
+          {issue}
+        </div>
+      )}
+      {undo && (
+        <div className="toast undo-toast" role="status">
+          <Trash2 size={18} />
+          <span>{undo.dong} 기록을 휴지통으로 옮겼습니다.</span>
+          <button disabled={saving} onClick={() => move(undo, false)}>
+            <Undo2 size={16} />
+            되돌리기
+          </button>
+          <button aria-label="알림 닫기" onClick={() => setUndo(undefined)}>
+            <X size={16} />
+          </button>
+        </div>
+      )}
       <section className="card table-card">
         <div className="card-title">
-          <h2>점검 및 조치 기록</h2>
+          <h2>{trash ? '휴지통' : '점검 및 조치 기록'}</h2>
           <span className="count">{list.length}건</span>
           <button
             className="btn primary right"
@@ -468,6 +532,16 @@ export function Records({ data, s, q, go }: Props) {
           </button>
         </div>
         <div className="controls filters">
+          <Segments
+            label="기록 보관함"
+            options={['조치 이력', '휴지통']}
+            value={view}
+            onChange={(v) => {
+              setView(v)
+              setUndo(undefined)
+              warn('')
+            }}
+          />
           <Select
             label="점검 회차"
             value={round}
@@ -496,9 +570,16 @@ export function Records({ data, s, q, go }: Props) {
                   <th>상세</th>
                 </tr>
               </thead>
-              <tbody>
+              <tbody ref={rows}>
                 {list.map((i) => (
-                  <tr key={i.id} onClick={() => open(i)}>
+                  <tr
+                    key={i.id}
+                    data-row={i.id}
+                    onClick={() => {
+                      warn('')
+                      open(i)
+                    }}
+                  >
                     <td>{i.created}</td>
                     <td>{i.round}차</td>
                     <td>
@@ -508,6 +589,20 @@ export function Records({ data, s, q, go }: Props) {
                     <td>{i.ids.length}대</td>
                     <td>{i.document ? '통보문 확정' : '담당자 메모'}</td>
                     <td>
+                      {trash && (
+                        <button
+                          className="text-btn"
+                          aria-label={i.dong + ' 이력 복원'}
+                          disabled={saving}
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            move(i, false)
+                          }}
+                        >
+                          <ArchiveRestore size={16} />
+                          복원
+                        </button>
+                      )}
                       <button className="icon" aria-label="조치 상세">
                         <ChevronRight />
                       </button>
@@ -523,9 +618,11 @@ export function Records({ data, s, q, go }: Props) {
               ? '조치 기록을 불러오고 있습니다.'
               : error
                 ? '기록 서버에 연결할 수 없습니다.'
-                : items.length
-                  ? '조건에 맞는 조치 이력이 없습니다.'
-                  : '저장한 조치 이력이 없습니다.'}
+                : trash
+                  ? '조건에 맞는 삭제 기록이 없습니다.'
+                  : items.some((i) => !i.trashed)
+                    ? '조건에 맞는 조치 이력이 없습니다.'
+                    : '저장한 조치 이력이 없습니다.'}
           </Empty>
         )}
       </section>
@@ -543,7 +640,29 @@ export function Records({ data, s, q, go }: Props) {
             </>
           )}
           {item.document ? <pre>{item.document}</pre> : <p className="memo">{item.ids.join(', ')}</p>}
+          {issue && (
+            <div className="message warn" role="alert">
+              {issue}
+            </div>
+          )}
           <div className="actions">
+            <button
+              className={'btn record-move' + (trash ? '' : ' to-trash')}
+              disabled={saving}
+              onClick={() => move(item, !trash)}
+            >
+              {trash ? (
+                <>
+                  <ArchiveRestore />
+                  이력 복원
+                </>
+              ) : (
+                <>
+                  <Trash2 />
+                  이력 삭제
+                </>
+              )}
+            </button>
             {item.document && (
               <button className="btn" onClick={() => download(item.dong + '_통보문.txt', item.document)}>
                 <Download />
