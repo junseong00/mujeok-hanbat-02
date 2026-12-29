@@ -265,9 +265,7 @@ try {
     const rows = doc.split('\n')
     const recipient =
       facility ||
-      ['대전광역시 미세먼지 측정망 담당 부서', '', '유성구 방범 CCTV 담당 부서', '유성구 환경 담당 부서'][
-        ki
-      ]
+      ['대전광역시 미세먼지 측정망 담당 부서', '', '유성구 방범 CCTV 담당 부서', '유성구 환경 담당 부서'][ki]
     const defects = []
     if (
       !rows[0].includes(recipient) ||
@@ -280,11 +278,7 @@ try {
     if (
       !doc.includes(s.start + ' ~ ' + s.end) ||
       !doc.includes(
-        '등록 측정기 ' +
-          loc.length +
-          '대 중 실효 기기는 ' +
-          loc.filter((d) => !d.flags.length).length +
-          '대',
+        '등록 측정기 ' + loc.length + '대 중 실효 기기는 ' + loc.filter((d) => !d.flags.length).length + '대',
       )
     )
       defects.push('summary')
@@ -344,6 +338,117 @@ try {
   }
   assert.equal(fallback, 0, 'AI output must pass without falling back to a template')
 
+  // Exercise v2 with a separate test database and browser storage.
+  await go('history')
+  const newest = page.locator('tbody tr').first()
+  await newest.waitFor()
+  const savedId = await newest.getAttribute('data-row')
+  const recorded = page.locator('tbody tr[data-row="' + savedId + '"]')
+  await recorded.click()
+  const savedDoc = await page.locator('dialog pre').textContent()
+  await btn('이력 삭제').click()
+  await btn('되돌리기').waitFor()
+  assert.equal(await recorded.count(), 0)
+  assert(
+    !(await (await page.request.get(base + 'api/actions')).json()).some((row) => String(row.id) === savedId),
+  )
+  await btn('되돌리기').click()
+  await recorded.click()
+  assert.equal(await page.locator('dialog pre').textContent(), savedDoc)
+  await btn('이력 삭제').click()
+  await btn('되돌리기').waitFor()
+  await go('history')
+  await btn('휴지통').click()
+  await recorded.getByText('복원').click()
+  await recorded.waitFor({ state: 'detached' })
+  await btn('조치 이력').click()
+  await recorded.click()
+  assert.equal(await page.locator('dialog pre').textContent(), savedDoc)
+  await btn('닫기').click()
+
+  await go()
+  assert.equal(await page.locator('[data-counting]').count(), 0)
+  await btn('내보내기 범위 선택').click()
+  const [suspects] = await Promise.all([
+    page.waitForEvent('download'),
+    page.locator('#csv-options button').nth(1).click(),
+  ])
+  assert.equal((await readFile(await suspects.path(), 'utf8')).split('\r\n').length, 65)
+  await btn('내보내기 범위 선택').click()
+  await page.keyboard.press('Escape')
+  assert(await page.locator('#csv-options').evaluate((e) => e.inert))
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  await go()
+  const stat = page.locator('.stat').nth(1)
+  await stat.click()
+  await page.locator('.stat-detail:not([inert])').waitFor()
+  assert.equal(await page.locator('.rank-bars button').count(), 13)
+  await stat.press('Enter')
+  await page.waitForFunction(() => document.querySelector('.stat-detail').offsetHeight === 0)
+  await page.locator('.stat').last().click()
+  assert.equal(await page.locator('.rank-bars button').count(), 3)
+  await stat.press('Escape')
+  await page.waitForFunction(() => document.querySelector('.stat-detail').offsetHeight === 0)
+
+  const ordered = () => page.locator('.priority-row strong').allTextContents()
+  const initialOrder = await ordered()
+  const grip = btn('구즉동 순서 변경')
+  for (const cancel of [true, false]) {
+    await grip.hover()
+    const bottom = await page.locator('.handle').last().boundingBox()
+    await page.mouse.down()
+    await page.mouse.move(bottom.x + 10, bottom.y + 20, { steps: 8 })
+    assert.equal(await page.locator('.yielding').count(), 2)
+    if (cancel) await page.keyboard.press('Escape')
+    await page.mouse.up()
+    assert.deepEqual(await ordered(), cancel ? initialOrder : ['관평동', '상대동', '구즉동'])
+  }
+  await go()
+  assert.equal((await ordered()).at(-1), '구즉동')
+  await grip.press('ArrowUp')
+  assert.equal((await ordered())[1], '구즉동')
+  await btn('내 순서').click()
+  await btn('구즉동 위로').click()
+  assert.deepEqual(await ordered(), initialOrder)
+  await btn('완료').click()
+  await page.getByLabel('행정동 정렬').selectOption('가나다순')
+  const names = await page.locator('.districts tbody td:first-child strong').allTextContents()
+  assert.deepEqual(
+    names,
+    names.slice().sort((a, b) => a.localeCompare(b, 'ko')),
+  )
+  await go('devices')
+  await btn('보고율').click()
+  assert.equal(await page.locator('th[aria-sort=ascending]').textContent(), '보고율')
+  await btn('다음').click()
+  assert.equal(await page.locator('.pagination [aria-current]').textContent(), '2')
+  await btn('이전').click()
+  assert.equal(await page.locator('.pagination [aria-current]').textContent(), '1')
+  await btn('최장 무갱신').click()
+  const minutes = (await page.locator('tbody td:nth-child(6)').allTextContents()).map((x) => parseInt(x, 10))
+  assert.deepEqual(
+    minutes,
+    minutes.slice().sort((a, b) => b - a),
+  )
+
+  // Intercept the model request so cancellation does not require a running LLM.
+  await page.route('**/api/model', (route) => route.fulfill({ json: { available: true, name: 'test' } }))
+  await go('notice')
+  await page.getByLabel('담당자 메모').fill('통신 상태 확인 요청')
+  await btn('기본 양식').click()
+  const prior = await page.getByLabel('통보문 초안').inputValue()
+  await page.route('**/api/draft', async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 450))
+    await route.fulfill({ json: { document: 'late response' } })
+  })
+  await btn('AI 초안 작성').click()
+  await btn('작성 취소').click()
+  await page.waitForTimeout(500)
+  assert.equal(await page.getByLabel('통보문 초안').inputValue(), prior)
+  assert.equal(await page.getByLabel('담당자 메모').inputValue(), '통신 상태 확인 요청')
+  console.log(
+    'Passed v2: trash, undo, reload, reduced motion, scoped CSV, card reversal, drag, Escape, reorder, sorting, pagination and draft cancellation.',
+  )
   assert.deepEqual(err, [])
   console.log(
     'Passed: both periods, exports, drill-down, evidence, review, records, filters, search, theme, navigation, map modes, swipe, 45 responsive layouts, 10 notices, saved documents and invalid edits.',

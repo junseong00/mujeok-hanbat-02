@@ -5,11 +5,13 @@
 - 용어: [CONTEXT.md](CONTEXT.md)
 - 결정 사항과 통과 기준: [.scratch/yuseong-data-catalog/spec.md](.scratch/yuseong-data-catalog/spec.md)
 
-## 유성에어 · 미세먼지 측정망 점검 대시보드
+## 유성에어 v2 · 미세먼지 측정망 점검 대시보드
 
 유성구 담당자가 행정동별로 측정 정보가 부족한 곳을 찾고, 기기별 기록을 확인해 복구 요청이나 시설 안내를 준비하는 웹앱입니다. 점검표를 CSV로 내려받고 검토한 통보문과 담당자 메모를 조치 이력에 남길 수 있습니다.
 
-[대시보드 실행 방법](yuseong-air/README.md#실행-방법) · [지표 읽는 법](yuseong-air/README.md#지표-읽는-법) · [이용 시나리오](yuseong-air/README.md#이용-시나리오)
+[v2 변경 사항](yuseong-air/README.md#v2에서-달라진-점) · [대시보드 실행 방법](yuseong-air/README.md#실행-방법) · [지표 읽는 법](yuseong-air/README.md#지표-읽는-법) · [이용 시나리오](yuseong-air/README.md#이용-시나리오)
+
+요약 카드를 누르면 행정동별 분포가 펼쳐집니다. 우선 점검 지역은 드래그하거나 **순서 편집**에서 정렬할 수 있습니다. 기본 포트는 `8174`입니다.
 
 처음에는 **2차 점검 → 우선 점검 지역 → 구즉동**을 열어 보세요. 등록 측정기가 있어도 실효 기기가 없는 이유를 확인하고, 점검 근거가 통보문에 어떻게 반영되는지 살펴볼 수 있습니다.
 

@@ -228,6 +228,7 @@ export function Navigation({
     >
       <img src="/air.svg" alt="" />
       <span>유성에어</span>
+      <span className="version">v2</span>
     </a>
   )
   const title = collapsed ? '사이드바 펼치기' : '사이드바 접기'
@@ -243,7 +244,10 @@ export function Navigation({
       aria-pressed={dark}
       onClick={() => theme(!dark)}
     >
-      {dark ? <Sun /> : <Moon />}
+      <div className="orbit" aria-hidden="true">
+        <Moon />
+        <Sun />
+      </div>
       <span>다크 모드</span>
       <i />
     </button>
@@ -269,12 +273,7 @@ export function Navigation({
       <aside className={'rail ' + (menu ? 'opened' : '')} ref={rail} aria-label="주 메뉴">
         <div className="rail-head">
           {brand}
-          <button
-            className="icon desktop"
-            aria-label={title}
-            title={title}
-            onClick={() => fold(!collapsed)}
-          >
+          <button className="icon desktop" aria-label={title} title={title} onClick={() => fold(!collapsed)}>
             {collapsed ? <PanelLeftOpen /> : <PanelLeftClose />}
           </button>
           <button className="icon mobile-only" aria-label="메뉴 닫기" onClick={() => setMenu(false)}>

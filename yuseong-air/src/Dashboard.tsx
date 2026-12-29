@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, useRef } from 'react'
 import {
   ArrowDownUp,
   CircleCheck,
@@ -6,6 +6,9 @@ import {
   ChevronRight,
   Info,
   MapPin,
+  ChevronDown,
+  ArrowRight,
+  X,
   FilePenLine,
   RadioTower,
   Building2,
@@ -25,6 +28,8 @@ import {
   csv,
 } from './domain'
 import { Badge, Empty, Meter, Modal, Select } from './ui'
+import { Count, trackLight, useRows } from './motion'
+import { Priority } from './Priority'
 import { Artwork } from './Artwork'
 import { AirMap } from './Map'
 
@@ -33,6 +38,8 @@ function totals(s: Survey) {
   const bad = s.devices.filter((d) => d.flags.length).length
   return [n, n - bad, bad, s.districts.filter(risk).length]
 }
+const titles = ['등록 측정기', '실효 측정기', '이상 의심 측정기', '점검 필요 지역']
+const metricFilters = ['전체 판정', '실효', '이상 의심', '전체 판정']
 const statIcons = [RadioTower, CircleCheck, TriangleAlert, MapPin]
 function Stats({
   s,
@@ -47,6 +54,18 @@ function Stats({
   go: Navigate
   onRisk: () => void
 }) {
+  const [detail, show] = useState({ active: 0, expanded: false })
+  const buttons = useRef<HTMLDivElement>(null)
+  const { active, expanded } = detail
+  const count = (d: District) => [d.reg, d.eff, d.reg - d.eff, d.eff][active]
+  const areas = s.districts
+    .filter((d) => active !== 3 || risk(d))
+    .sort((a, b) => (active === 3 ? a.eff - b.eff : count(b) - count(a)))
+  const max = Math.max(1, ...areas.map(count))
+  function close() {
+    show({ active, expanded: false })
+    buttons.current?.querySelector<HTMLButtonElement>('[aria-expanded=true]')?.focus({ preventScroll: true })
+  }
   const current = totals(s),
     prior = prev && totals(prev)
   const notes = [
@@ -56,43 +75,101 @@ function Stats({
     '실효 1대 이하',
   ]
   return (
-    <div className="stats">
-      {['등록 측정기', '실효 측정기', '이상 의심 측정기', '점검 필요 지역'].map((title, i) => {
-        const Icon = statIcons[i]
-        const diff = prior ? current[i] - prior[i] : 0
-        return (
-          <button
-            key={i}
-            className="card stat"
-            onClick={() =>
-              i === 3 ? onRisk() : go('devices', { flag: ['전체 판정', '실효', '이상 의심'][i] })
-            }
-          >
-            <span className="stat-name">
-              <Icon />
-              {title}
-            </span>
-            <span className="number">
-              {current[i]}
-              <small>{i === 3 ? '개 동' : '대'}</small>
-            </span>
-            <span className="stat-footer">
-              {diff !== 0 && (
-                <span
-                  className={diff < 0 ? 'minus' : 'plus'}
-                  title={'이전 점검 대비 ' + diff}
-                  aria-label={'이전 점검 대비 ' + diff}
+    <div
+      className="summary-deck"
+      onKeyDown={(e) => {
+        if (e.key === 'Escape' && expanded) close()
+      }}
+    >
+      <div className="stats" ref={buttons}>
+        {titles.map((title, i) => {
+          const Icon = statIcons[i]
+          const diff = prior ? current[i] - prior[i] : 0
+          return (
+            <button
+              key={i}
+              className="card stat"
+              aria-expanded={expanded && active === i}
+              aria-controls="stat-detail"
+              onPointerMove={trackLight}
+              onClick={() => show({ active: i, expanded: active !== i || !expanded })}
+            >
+              <ChevronDown className="expand-mark" aria-hidden="true" />
+              <span className="stat-name">
+                <Icon />
+                {title}
+              </span>
+              <span className="number">
+                <Count value={current[i]} />
+                <small>{i === 3 ? '개 동' : '대'}</small>
+              </span>
+              <span className="stat-footer">
+                {diff !== 0 && (
+                  <span
+                    className={diff < 0 ? 'minus' : 'plus'}
+                    title={'이전 점검 대비 ' + diff}
+                    aria-label={'이전 점검 대비 ' + diff}
+                  >
+                    {diff < 0 ? '▼' : '▲'} {Math.abs(diff)}
+                    {i === 3 ? '개 동' : '대'}
+                  </span>
+                )}
+                {notes[i]}
+              </span>
+              <Artwork index={i} s={s} map={map} n={current[i]} />
+            </button>
+          )
+        })}
+      </div>
+      <div className="stat-detail" id="stat-detail" inert={!expanded}>
+        <div>
+          <section className="card breakdown" data-index={active} aria-label={titles[active] + ' 상세'}>
+            <div className="card-title">
+              <h2>{active === 3 ? '우선 점검 지역의 실효 측정기' : '행정동별 ' + titles[active]}</h2>
+              <span className="count">{areas.length}개 동</span>
+              <button className="right icon small" onClick={close} aria-label="상세 접기">
+                <X />
+              </button>
+            </div>
+            <div className="rank-bars" key={active}>
+              {areas.map((d) => (
+                <button
+                  key={d.dong}
+                  onClick={() => go('devices', { dong: d.dong, flag: metricFilters[active] })}
                 >
-                  {diff < 0 ? '▼' : '▲'} {Math.abs(diff)}
-                  {i === 3 ? '개 동' : '대'}
-                </span>
-              )}
-              {notes[i]}
-            </span>
-            <Artwork index={i} s={s} map={map} n={current[i]} />
-          </button>
-        )
-      })}
+                  <span>{d.dong}</span>
+                  <i>
+                    <b style={{ width: (100 * count(d)) / (active === 3 ? d.reg : max) + '%' }} />
+                  </i>
+                  <strong>
+                    {count(d)}
+                    {active === 3 ? ' / ' + d.reg : ''}대
+                  </strong>
+                </button>
+              ))}
+            </div>
+            <div className="breakdown-footer">
+              <span className="muted">
+                {
+                  [
+                    '등록 대수가 많은 순서입니다.',
+                    '점검 기간에 측정시각이 갱신되고 이상 징후가 없는 기기입니다.',
+                    '한 기기에서 여러 유형이 확인돼도 한 대로 셉니다.',
+                    '등록 대수 중 실효 기기가 1대 이하인 동입니다.',
+                  ][active]
+                }
+              </span>
+              <button
+                className="text-btn"
+                onClick={() => (active === 3 ? onRisk() : go('devices', { flag: metricFilters[active] }))}
+              >
+                {['전체 측정기 보기', '실효 측정기 보기', '이상 의심 기기 보기', '진단표에서 보기'][active]}
+                <ArrowRight size={16} />
+              </button>
+            </div>
+          </section>
+        </div>
+      </div>
     </div>
   )
 }
@@ -132,9 +209,7 @@ function Types({ s, go, guide }: { s: Survey; go: Navigate; guide: () => void })
                   strokeWidth={sel === i ? 25 : 21}
                   fill="none"
                   strokeDasharray={`${arc - gap} ${100 - arc + gap}`}
-                  strokeDashoffset={
-                    (-counts.slice(0, i).reduce((a, b) => a + b, 0) * 100) / total - gap / 2
-                  }
+                  strokeDashoffset={(-counts.slice(0, i).reduce((a, b) => a + b, 0) * 100) / total - gap / 2}
                   transform="rotate(-90 80 80)"
                   opacity={sel < 0 || i === sel ? 1 : 0.5}
                   onMouseEnter={() => setSel(i)}
@@ -181,6 +256,7 @@ export function Dashboard({ s, prev, map, go, guide }: Props) {
   const [filter, setFilter] = useState('전체 행정동')
   const [sort, setSort] = useState('실효 대수순')
   const low = s.districts.filter(risk)
+  const rows = useRows()
   const list = (filter === '점검 필요' ? low : s.districts)
     .slice()
     .sort((a, b) =>
@@ -233,43 +309,23 @@ export function Dashboard({ s, prev, map, go, guide }: Props) {
         go={go}
         onRisk={() => {
           setFilter('점검 필요')
-          document
-            .querySelector('#diagnosis')
-            ?.scrollIntoView({
-              behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
-            })
+          document.querySelector('#diagnosis')?.scrollIntoView({
+            behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
+          })
         }}
       />
       <div className="overview">
         <AirMap map={map} ds={s.districts} open={open} hover={hover} setHover={setHover} />
         <Types s={s} go={go} guide={guide} />
-        <section className="card priority">
-          <div className="card-title">
-            <h2>우선 점검 지역</h2>
-            <span className="count danger">{low.length}</span>
-            <span className="muted right">실효 1대 이하</span>
-          </div>
-          {low.map((d) => (
-            <button
-              key={d.dong}
-              className={'priority-row ' + (hover === d.dong ? 'highlight' : '')}
-              onMouseEnter={() => setHover(d.dong)}
-              onMouseLeave={() => setHover('')}
-              onClick={() => open(d)}
-            >
-              <span className="pin">
-                <MapPin size={17} />
-              </span>
-              <strong>{d.dong}</strong>
-              <Badge>{districtChange(d, prev)}</Badge>
-              <span className="fraction">
-                실효 <b>{d.eff}</b> / {d.reg}대
-              </span>
-              <span>취약시설 {d.school + d.welfare}곳</span>
-              <ChevronRight size={17} />
-            </button>
-          ))}
-        </section>
+        <Priority
+          key={s.start}
+          period={s.start}
+          low={low}
+          prev={prev}
+          hover={hover}
+          setHover={setHover}
+          open={open}
+        />
       </div>
       <section className="card table-card" id="diagnosis">
         <div className="card-title">
@@ -319,9 +375,9 @@ export function Dashboard({ s, prev, map, go, guide }: Props) {
                 <th>상세</th>
               </tr>
             </thead>
-            <tbody>
+            <tbody ref={rows}>
               {list.map((d) => (
-                <tr key={d.dong} onClick={() => open(d)}>
+                <tr data-row={d.dong} key={d.dong} onClick={() => open(d)}>
                   <td>
                     <strong>{d.dong}</strong>
                   </td>

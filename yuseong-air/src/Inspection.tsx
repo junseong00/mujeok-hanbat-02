@@ -1,5 +1,14 @@
 import { useState } from 'react'
-import { Download, ChevronRight, FilePenLine, RadioTower, Info } from 'lucide-react'
+import {
+  ArrowDownUp,
+  ArrowUp,
+  ArrowDown,
+  Download,
+  ChevronRight,
+  FilePenLine,
+  RadioTower,
+  Info,
+} from 'lucide-react'
 import {
   type Survey,
   type Device,
@@ -16,6 +25,7 @@ import {
   csv,
   nearestAvailable,
 } from './domain'
+import { useRows } from './motion'
 import { Select, Segments, SearchBox, Pagination, Badge, Empty, Modal } from './ui'
 
 export type Props = {
@@ -42,6 +52,28 @@ export function Devices({ s, prev, q, go }: Props) {
   const [term, search] = useState(q.get('search') || '')
   const [page, setPage] = useState(0)
   const [selected, open] = useState<Device>()
+  const [sort, sortBy] = useState<{ field: 'updates' | 'silence'; asc: boolean }>()
+  const rows = useRows(page, status)
+  const header = (field: 'updates' | 'silence', name: string) => {
+    const asc = sort?.field === field ? sort.asc : undefined
+    const Icon = asc === undefined ? ArrowDownUp : asc ? ArrowUp : ArrowDown
+    return (
+      <th aria-sort={asc === undefined ? 'none' : asc ? 'ascending' : 'descending'}>
+        <button
+          onClick={() => {
+            setPage(0)
+            const first = field === 'updates'
+            if (asc === undefined) sortBy({ field, asc: first })
+            else if (asc === first) sortBy({ field, asc: !first })
+            else sortBy(undefined)
+          }}
+        >
+          {name}
+          <Icon size={14} />
+        </button>
+      </th>
+    )
+  }
   const sorted = s.districts.flatMap((d) =>
     s.devices
       .filter((v) => v.dong === d.dong)
@@ -54,6 +86,7 @@ export function Devices({ s, prev, q, go }: Props) {
       (status === '전체 변화' || change(d, prev) === status) &&
       d.id.includes(term.trim().toUpperCase()),
   )
+  if (sort) list.sort((a, b) => (a[sort.field] - b[sort.field]) * (sort.asc ? 1 : -1))
   const size = 12
   return (
     <>
@@ -94,6 +127,7 @@ export function Devices({ s, prev, q, go }: Props) {
             className="text-btn"
             onClick={() => {
               setPage(0)
+              sortBy(undefined)
               setFlag('전체 판정')
               setDong(all)
               setStatus('전체 변화')
@@ -111,15 +145,15 @@ export function Devices({ s, prev, q, go }: Props) {
                 <th>측정기 ID</th>
                 <th>판정</th>
                 <th>변화</th>
-                <th>보고율</th>
-                <th>최장 무갱신</th>
+                {header('updates', '보고율')}
+                {header('silence', '최장 무갱신')}
                 <th>마지막 측정시각</th>
                 <th>근거</th>
               </tr>
             </thead>
-            <tbody>
+            <tbody ref={rows}>
               {list.slice(page * size, (page + 1) * size).map((d) => (
-                <tr key={d.id} onClick={() => open(d)}>
+                <tr data-row={d.id} key={d.id} onClick={() => open(d)}>
                   <td>
                     <strong>{d.dong}</strong>
                   </td>
@@ -350,9 +384,11 @@ export function Facilities({ s, data, q, go }: Props) {
   const [term, search] = useState(q.get('search') || '')
   const [page, setPage] = useState(0)
   const [order, sort] = useState('가까운 순')
+  const rows = useRows(page, category)
   const size = 10
   const low = s.districts.filter(risk).map((d) => d.dong)
   const list = data.facilities
+    .map((f, row) => ({ ...f, row }))
     .filter(
       (f) =>
         (dong === all || dong === f.dong || (dong === '점검 필요 지역' && low.includes(f.dong))) &&
@@ -444,9 +480,9 @@ export function Facilities({ s, data, q, go }: Props) {
                 <th>조치</th>
               </tr>
             </thead>
-            <tbody>
-              {list.slice(page * size, (page + 1) * size).map((f, i) => (
-                <tr key={i}>
+            <tbody ref={rows}>
+              {list.slice(page * size, (page + 1) * size).map((f) => (
+                <tr key={f.row} data-row={f.row}>
                   <td>{f.dong}</td>
                   <td>{f.type}</td>
                   <td>

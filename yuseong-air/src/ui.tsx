@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, type ReactNode } from 'react'
 import { X, Search, ChevronDown, Inbox } from 'lucide-react'
-const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)')
+import { reduced as reduceMotion } from './motion'
+
 let origin: { x: number; y: number; time: number } | undefined
 
 export function usePressFeedback() {
@@ -17,8 +18,18 @@ export function usePressFeedback() {
       void btn.offsetWidth
       btn.classList.add('feedback')
     }
+    const key = (e: KeyboardEvent) => {
+      if (e.repeat || (e.key !== 'Enter' && e.key !== ' ') || reduceMotion.matches) return
+      origin = undefined
+      if (!(e.target instanceof HTMLButtonElement) || e.target.disabled) return
+      e.target.animate([{ scale: '0.95' }, { scale: '1' }], { duration: 230, easing: 'ease-out' })
+    }
     document.addEventListener('pointerdown', pointer, true)
-    return () => document.removeEventListener('pointerdown', pointer, true)
+    document.addEventListener('keydown', key, true)
+    return () => {
+      document.removeEventListener('pointerdown', pointer, true)
+      document.removeEventListener('keydown', key, true)
+    }
   }, [])
 }
 export function Modal({
@@ -43,7 +54,9 @@ export function Modal({
       close()
       return
     }
-    el.classList.add('dismiss')
+    const entry = el.getAnimations().filter((a) => a instanceof CSSAnimation && a.playState === 'running')
+    if (entry.length) entry.forEach((a) => a.reverse())
+    else el.classList.add('dismiss')
     Promise.allSettled(el.getAnimations().map((a) => a.finished)).then(() => {
       if (el.isConnected) close()
     })
