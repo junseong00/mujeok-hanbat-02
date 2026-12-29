@@ -1,0 +1,8 @@
+.reference/
+.venv/
+node_modules/
+dist/
+__pycache__/
+var/
+.env*
+public/data.json

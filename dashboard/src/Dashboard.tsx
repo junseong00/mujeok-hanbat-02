@@ -1,0 +1,418 @@
+import { useState } from 'react'
+import {
+  ArrowDownUp,
+  CircleCheck,
+  TriangleAlert,
+  ChevronRight,
+  Info,
+  MapPin,
+  FilePenLine,
+  RadioTower,
+  Building2,
+  Download,
+} from 'lucide-react'
+import {
+  type Survey,
+  type District,
+  type Navigate,
+  type MapData,
+  risk,
+  districtChange,
+  flags,
+  formatFlag,
+  flagColors,
+  pct,
+  csv,
+} from './domain'
+import { Badge, Empty, Meter, Modal, Select } from './ui'
+import { Artwork } from './Artwork'
+import { AirMap } from './Map'
+
+function totals(s: Survey) {
+  const n = s.devices.length
+  const bad = s.devices.filter((d) => d.flags.length).length
+  return [n, n - bad, bad, s.districts.filter(risk).length]
+}
+const statIcons = [RadioTower, CircleCheck, TriangleAlert, MapPin]
+function Stats({
+  s,
+  prev,
+  go,
+  onRisk,
+  map,
+}: {
+  map: MapData
+  s: Survey
+  prev?: Survey
+  go: Navigate
+  onRisk: () => void
+}) {
+  const current = totals(s),
+    prior = prev && totals(prev)
+  const notes = [
+    s.districts.length + '개 행정동',
+    prev ? '이전 대비' : '등록 대비 실효율',
+    prev ? '이전 대비' : '등록 대비 의심률',
+    '실효 1대 이하',
+  ]
+  return (
+    <div className="stats">
+      {['등록 측정기', '실효 측정기', '이상 의심 측정기', '점검 필요 지역'].map((title, i) => {
+        const Icon = statIcons[i]
+        const diff = prior ? current[i] - prior[i] : 0
+        return (
+          <button
+            key={i}
+            className="card stat"
+            onClick={() =>
+              i === 3 ? onRisk() : go('devices', { flag: ['전체 판정', '실효', '이상 의심'][i] })
+            }
+          >
+            <span className="stat-name">
+              <Icon />
+              {title}
+            </span>
+            <span className="number">
+              {current[i]}
+              <small>{i === 3 ? '개 동' : '대'}</small>
+            </span>
+            <span className="stat-footer">
+              {diff !== 0 && (
+                <span
+                  className={diff < 0 ? 'minus' : 'plus'}
+                  title={'이전 점검 대비 ' + diff}
+                  aria-label={'이전 점검 대비 ' + diff}
+                >
+                  {diff < 0 ? '▼' : '▲'} {Math.abs(diff)}
+                  {i === 3 ? '개 동' : '대'}
+                </span>
+              )}
+              {notes[i]}
+            </span>
+            <Artwork index={i} s={s} map={map} n={current[i]} />
+          </button>
+        )
+      })}
+    </div>
+  )
+}
+function Types({ s, go, guide }: { s: Survey; go: Navigate; guide: () => void }) {
+  const counts = flags.map((f) => s.devices.filter((d) => d.flags.includes(f)).length)
+  const total = counts.reduce((a, b) => a + b, 0)
+  const [sel, setSel] = useState(-1)
+  return (
+    <section className="card types">
+      <div className="card-title">
+        <h2>이상 의심 유형</h2>
+        <button
+          className="info"
+          title="판정 기준과 중복 집계 안내"
+          aria-label="유형별 판정 기준"
+          onClick={guide}
+        >
+          <Info />
+        </button>
+        <span className="muted right">중복 포함</span>
+      </div>
+      <div className="chart-wrap">
+        <div className="donut">
+          <svg viewBox="0 0 160 160" aria-label="이상 의심 유형 분포">
+            {counts.map((n, i) => {
+              if (!n) return null
+              const arc = (n * 100) / total
+              const gap = Math.min(arc / 3, 0.68)
+              return (
+                <circle
+                  key={i}
+                  cx="80"
+                  cy="80"
+                  r="66"
+                  pathLength="100"
+                  stroke={flagColors[i]}
+                  strokeWidth={sel === i ? 25 : 21}
+                  fill="none"
+                  strokeDasharray={`${arc - gap} ${100 - arc + gap}`}
+                  strokeDashoffset={
+                    (-counts.slice(0, i).reduce((a, b) => a + b, 0) * 100) / total - gap / 2
+                  }
+                  transform="rotate(-90 80 80)"
+                  opacity={sel < 0 || i === sel ? 1 : 0.5}
+                  onMouseEnter={() => setSel(i)}
+                  onMouseLeave={() => setSel(-1)}
+                  onClick={() => go('devices', { flag: formatFlag(flags[i]) })}
+                />
+              )
+            })}
+          </svg>
+          <span>
+            {sel < 0 ? '전체 판정' : formatFlag(flags[sel])}
+            <b>
+              {sel < 0 ? total : counts[sel]}
+              <small>건</small>
+            </b>
+          </span>
+        </div>
+        <div className="type-list">
+          {flags.map((f, i) => (
+            <button
+              key={f}
+              className={sel === i ? 'highlight' : ''}
+              onFocus={() => setSel(i)}
+              onBlur={() => setSel(-1)}
+              onMouseEnter={() => setSel(i)}
+              onMouseLeave={() => setSel(-1)}
+              onClick={() => go('devices', { flag: formatFlag(f) })}
+            >
+              <i style={{ background: flagColors[i] }} />
+              {formatFlag(f)}
+              <strong>{counts[i]}건</strong>
+              <span>{pct(counts[i], total)}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+    </section>
+  )
+}
+type Props = { s: Survey; prev?: Survey; map: MapData; go: Navigate; guide: () => void }
+export function Dashboard({ s, prev, map, go, guide }: Props) {
+  const [detail, open] = useState<District>()
+  const [hover, setHover] = useState('')
+  const [filter, setFilter] = useState('전체 행정동')
+  const [sort, setSort] = useState('실효 대수순')
+  const low = s.districts.filter(risk)
+  const list = (filter === '점검 필요' ? low : s.districts)
+    .slice()
+    .sort((a, b) =>
+      sort === '실효 대수순'
+        ? a.eff - b.eff
+        : sort === '실효율순'
+          ? a.eff / a.reg - b.eff / b.reg
+          : a.dong.localeCompare(b.dong, 'ko'),
+    )
+  const byFlag = (d: District, flag: string) =>
+    s.devices.filter((x) => x.dong === d.dong && x.flags.includes(flag)).length
+  function exportTable() {
+    csv('행정동별_진단표_' + s.end.slice(0, 10), [
+      [
+        '시작(KST)',
+        '종료(KST)',
+        '행정동',
+        '등록(대)',
+        '실효(대)',
+        '실효율',
+        ...flags,
+        '초등학교',
+        '복지시설',
+        '점검 필요',
+        '이전 대비',
+        '출처',
+      ],
+      ...list.map((d) => [
+        s.start,
+        s.end,
+        d.dong,
+        d.reg,
+        d.eff,
+        pct(d.eff, d.reg),
+        ...flags.map((f) => byFlag(d, f)),
+        d.school,
+        d.welfare,
+        risk(d) ? '예' : '아니요',
+        districtChange(d, prev),
+        '대전 스마트시티 데이터허브 · 유성구 · 한국교육시설안전원',
+      ]),
+    ])
+  }
+  return (
+    <>
+      <Stats
+        map={map}
+        s={s}
+        prev={prev}
+        go={go}
+        onRisk={() => {
+          setFilter('점검 필요')
+          document
+            .querySelector('#diagnosis')
+            ?.scrollIntoView({
+              behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
+            })
+        }}
+      />
+      <div className="overview">
+        <AirMap map={map} ds={s.districts} open={open} hover={hover} setHover={setHover} />
+        <Types s={s} go={go} guide={guide} />
+        <section className="card priority">
+          <div className="card-title">
+            <h2>우선 점검 지역</h2>
+            <span className="count danger">{low.length}</span>
+            <span className="muted right">실효 1대 이하</span>
+          </div>
+          {low.map((d) => (
+            <button
+              key={d.dong}
+              className={'priority-row ' + (hover === d.dong ? 'highlight' : '')}
+              onMouseEnter={() => setHover(d.dong)}
+              onMouseLeave={() => setHover('')}
+              onClick={() => open(d)}
+            >
+              <span className="pin">
+                <MapPin size={17} />
+              </span>
+              <strong>{d.dong}</strong>
+              <Badge>{districtChange(d, prev)}</Badge>
+              <span className="fraction">
+                실효 <b>{d.eff}</b> / {d.reg}대
+              </span>
+              <span>취약시설 {d.school + d.welfare}곳</span>
+              <ChevronRight size={17} />
+            </button>
+          ))}
+        </section>
+      </div>
+      <section className="card table-card" id="diagnosis">
+        <div className="card-title">
+          <h2>행정동별 진단표</h2>
+          <span className="count">{list.length}</span>
+          <div className="controls right">
+            <Select
+              label="점검 여부"
+              value={filter}
+              onChange={setFilter}
+              options={['전체 행정동', '점검 필요']}
+            />
+            <Select
+              label="행정동 정렬"
+              value={sort}
+              onChange={setSort}
+              options={['실효 대수순', '실효율순', '가나다순']}
+            />
+            <button
+              className="icon"
+              onClick={exportTable}
+              aria-label="진단표 CSV 저장"
+              title="진단표 CSV 저장"
+            >
+              <Download />
+            </button>
+          </div>
+        </div>
+        <div className="scroll">
+          <table className="districts">
+            <thead>
+              <tr>
+                <th>행정동</th>
+                <th>점검 상태</th>
+                <th>
+                  <button onClick={() => setSort(sort === '실효 대수순' ? '실효율순' : '실효 대수순')}>
+                    실효 / 등록 <ArrowDownUp size={14} />
+                  </button>
+                </th>
+                <th>실효율</th>
+                <th>무보고</th>
+                <th>저보고</th>
+                <th>간헐 보고</th>
+                <th>0 고착</th>
+                <th>이상값</th>
+                <th>취약시설</th>
+                <th>상세</th>
+              </tr>
+            </thead>
+            <tbody>
+              {list.map((d) => (
+                <tr key={d.dong} onClick={() => open(d)}>
+                  <td>
+                    <strong>{d.dong}</strong>
+                  </td>
+                  <td>
+                    {risk(d) ? (
+                      <Badge>{districtChange(d, prev)}</Badge>
+                    ) : (
+                      <span className="muted">{districtChange(d, prev) === '해제' ? '해제' : '일반'}</span>
+                    )}
+                  </td>
+                  <td>
+                    <Meter n={d.eff} total={d.reg} />
+                  </td>
+                  <td>{pct(d.eff, d.reg)}</td>
+                  {['무보고', '저보고', '간헐', '0 고착', '이상값'].map((f) => (
+                    <td key={f}>{byFlag(d, f) || '–'}</td>
+                  ))}
+                  <td>{d.school + d.welfare}곳</td>
+                  <td>
+                    <button className="icon small" aria-label={d.dong + ' 상세'}>
+                      <ChevronRight />
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        {!list.length && <Empty>점검 필요 지역이 없습니다.</Empty>}
+      </section>
+      {detail && (
+        <Modal title={detail.dong + ' 측정망 진단'} close={() => open(undefined)}>
+          <div className="row">
+            <Badge>{risk(detail) ? districtChange(detail, prev) : '일반'}</Badge>
+            {s.start} ~ {s.end}
+          </div>
+          <div className="summary">
+            <span>
+              등록 <b>{detail.reg}대</b>
+            </span>
+            <span>
+              실효 <b>{detail.eff}대</b>
+            </span>
+            <span>
+              실효율 <b>{pct(detail.eff, detail.reg)}</b>
+            </span>
+            {prev && (
+              <span>
+                이전 실효 <b>{prev.districts.find((d) => detail.dong === d.dong)?.eff}대</b>
+              </span>
+            )}
+          </div>
+          <h3>판정별 측정기</h3>
+          <div className="groups">
+            {flags.map((f, i) => (
+              <button key={f} onClick={() => go('devices', { dong: detail.dong, flag: formatFlag(f) })}>
+                <i style={{ background: flagColors[i] }} />
+                {formatFlag(f)}
+                <b>{byFlag(detail, f)}대</b>
+              </button>
+            ))}
+          </div>
+          <h3>권장 조치</h3>
+          <p>
+            {detail.dong === '구즉동'
+              ? '실효 기기가 없고 일부 시설은 최근접 국가측정소에서 3km 넘게 떨어져 있습니다. 기기 상태 확인과 복구 요청을 우선 검토하세요.'
+              : detail.dong === '관평동'
+                ? '취약시설 10곳 중 9곳이 관평동 국가측정소에서 1.5km 이내에 있습니다. 해당 시각의 관측값을 확인한 후 대체 정보를 안내하세요.'
+                : risk(detail)
+                  ? '실효 기기가 1대 이하입니다. 기기별 이상 징후와 통신 상태를 확인하세요.'
+                  : '기기별 판정과 이전 점검 대비 변화를 확인하세요.'}
+          </p>
+          <p>
+            초등학교 {detail.school}곳 · 복지시설 {detail.welfare}곳
+          </p>
+          <div className="actions">
+            <button className="btn" onClick={() => go('devices', { dong: detail.dong })}>
+              <RadioTower />
+              측정기 점검
+            </button>
+            <button className="btn" onClick={() => go('facilities', { dong: detail.dong })}>
+              <Building2 />
+              시설 안내
+            </button>
+            <button className="btn primary" onClick={() => go('notice', { dong: detail.dong })}>
+              <FilePenLine />
+              점검 건 열기
+            </button>
+          </div>
+        </Modal>
+      )}
+    </>
+  )
+}
