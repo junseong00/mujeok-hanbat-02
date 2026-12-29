@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, useRef } from 'react'
 import {
   Sparkles,
   Save,
@@ -17,25 +17,20 @@ import {
   type Device,
   type RecordItem,
   formatFlag,
-  rate,
   download,
   nearestAvailable,
   exportDevices,
 } from './domain'
 
 const kinds = ['원인 확인·복구 요청', '대체 정보 안내', 'CCTV 기둥 점검', '기타 조치']
-const recipients = [
-  '대전광역시 미세먼지 측정망 담당 부서',
-  '관내 초등학교 및 복지시설 담당자',
-  '유성구 방범 CCTV 담당 부서',
-  '유성구 환경 담당 부서',
-]
-const requests = [
-  '해당 측정기의 전원과 통신 상태를 확인하고, 이상이 확인되면 복구 계획과 조치 결과를 회신해 주시기 바랍니다.',
-  '안내 전 국가측정소의 최신 관측시각과 공표값을 확인해 주시기 바랍니다. 해당 관측값은 시설 자체의 측정값과 다를 수 있습니다.',
-  '방범 CCTV 기둥 현장 점검 시 측정기 전원과 통신 표시등을 확인하고 결과를 공유해 주시기 바랍니다.',
-  '관련 자료를 검토하신 후 조치 내용을 회신해 주시기 바랍니다.',
-]
+type Check = { label: string; ok: boolean; reason: string }
+type Draft = {
+  document: string
+  method: '기본 양식' | 'AI 초안'
+  checks: Check[]
+  message: string
+  model: string
+}
 function useRecords() {
   const [items, load] = useState<RecordItem[]>([])
   const [error, setError] = useState(false)
@@ -47,38 +42,6 @@ function useRecords() {
       .finally(() => setLoading(false))
   }, [])
   return { items, error, loading }
-}
-function verify(doc: string, lines: string[], ids: string[], dong: string, facility?: string) {
-  const names: string[] = doc.match(/A2AAAA[A-Z0-9]{10}/gi) ?? []
-  const numbers = (v: string) => v.replace(/A2AAAA[A-Z0-9]{10}/gi, '').match(/[0-9]+(?:\.[0-9]+)?/g) ?? []
-  const rest = lines
-    .reduce((str, line) => str.replace(line, ''), doc)
-    .replaceAll(dong, '')
-    .replaceAll(facility || '', '')
-  const unknown = numbers(rest)
-  const title = doc.split('\n').find((line) => line.startsWith('제목')) || ''
-  const parts = doc
-    .split('\n')
-    .map((s) => s.trim())
-    .filter(Boolean)
-  return [
-    {
-      label: '수신·제목·본문·붙임 형식',
-      ok:
-        ['수신', '제목', '붙임'].every((k) =>
-          parts.some((v) => v.startsWith(k) && v.slice(k.length).trim().length > 0),
-        ) && parts.length >= 5,
-    },
-    {
-      label: '대상 행정동과 기기 ID',
-      ok:
-        title.includes(dong) &&
-        names.length === ids.length &&
-        names.every((id) => ids.includes(id)) &&
-        ids.every((id) => names.includes(id)),
-    },
-    { label: '판정 근거와 인용 수치', ok: lines.every((v) => doc.includes(v)) && !unknown.length },
-  ]
 }
 export function Notices({ data, index, s, prev, q, go }: Props) {
   const firstDong = s.districts.find((d) => q.get('dong') === d.dong)?.dong ?? s.districts[0].dong
@@ -94,13 +57,23 @@ export function Notices({ data, index, s, prev, q, go }: Props) {
   const [busy, wait] = useState('')
   const [error, report] = useState('')
   const [selected, open] = useState<Device>()
-  const [available, setAvailable] = useState(false)
+  const [model, setModel] = useState<{ available: boolean; name?: string }>({ available: false })
+  const [draft, setDraft] = useState<Draft>()
+  const [checks, setChecks] = useState<Check[]>([])
+  const [checking, setChecking] = useState(false)
+  const verifyTimer = useRef<number | undefined>(undefined)
+  const revision = useRef(0)
+  function cancelCheck() {
+    clearTimeout(verifyTimer.current)
+    revision.current++
+  }
+  useEffect(() => cancelCheck, [])
   const { items } = useRecords()
   const records = items.filter((v) => v.dong === dong && v.round === index + 1)
   useEffect(() => {
-    api<{ available: boolean }>('model')
-      .then((r) => setAvailable(r.available))
-      .catch(() => setAvailable(false))
+    api<{ available: boolean; name?: string }>('model')
+      .then(setModel)
+      .catch(() => setModel({ available: false }))
   }, [])
   const devices = s.devices.filter((v) => v.dong === dong)
   const facilities = data.facilities.filter((f) => f.dong === dong)
@@ -118,66 +91,60 @@ export function Notices({ data, index, s, prev, q, go }: Props) {
     memo: memo.trim(),
     facility: kindIdx === 1 ? (target?.name ?? '') : '',
   }
-  const lines = [
-    `${s.start} ~ ${s.end} 점검 결과, 유성구 ${dong}의 등록 측정기 ${area.reg}대 중 실효 기기는 ${area.eff}대입니다.`,
-    suspect.length
-      ? `점검 대상 ${chosen.length}대 중 ${suspect.length}대에서 이상 징후가 확인되었습니다.`
-      : chosen.length
-        ? '선택한 기기는 실효 판정 기준을 충족했습니다.'
-        : '시설 안내를 위한 점검 결과입니다.',
-    ...chosen.map(
-      (d) =>
-        `· ${d.id}　${d.flags.map(formatFlag).join(' · ') || '실효'}　보고율 ${rate(d, s)}` +
-        (d.flags.includes('0 고착')
-          ? `　PM10 양수 관측 ${d.positive}회 중 PM2.5가 0인 관측 ${d.zero}회`
-          : d.flags.length
-            ? `　최장 무갱신 ${d.silence}분`
-            : ''),
-    ),
-  ]
-  if (kindIdx === 1 && target) {
-    lines.push(
-      `안내 대상은 ${target.name}이며 가장 가까운 국가측정소는 ${target.station}입니다. 직선거리는 ${target.km.toFixed(2)} km입니다.`,
-    )
-    if (station)
-      lines.push(
-        `관측 자료가 있는 ${station.name} 측정소에서 ${station.last[0]}에 관측한 PM2.5 농도는 ${station.last[1]} µg/m³입니다. (한국환경공단 에어코리아)`,
-      )
-    else lines.push('해당 점검 기간의 국가측정소 관측값은 확보되지 않았습니다.')
-  }
-  const checks = verify(doc, lines, base.ids, dong, base.facility)
-  const valid = checks.every((c) => c.ok)
+  const valid = !checking && checks.length > 0 && checks.every((c) => c.ok)
   const ready = !!chosen.length || (kindIdx === 1 && !!target)
   function reset() {
+    cancelCheck()
+    setChecking(false)
     review(false)
     report('')
-    if (doc) edit('')
+    edit('')
+    setDraft(undefined)
+    setChecks([])
+  }
+  function showDraft(value: Draft) {
+    cancelCheck()
+    setChecking(false)
+    review(false)
+    report('')
+    edit(value.document)
+    mark(value.method)
+    setChecks(value.checks)
+    setDraft(value)
+  }
+  function updateDocument(text: string) {
+    cancelCheck()
+    const current = revision.current
+    edit(text)
+    review(false)
+    report('')
+    if (text === draft?.document) {
+      setChecks(draft.checks)
+      setChecking(false)
+      return
+    }
+    setChecks([])
+    setChecking(true)
+    verifyTimer.current = window.setTimeout(async () => {
+      try {
+        const results = await api<Check[]>('verify', { ...base, document: text })
+        if (current === revision.current) setChecks(results)
+      } catch {
+        if (current === revision.current)
+          report('근거를 대조할 수 없습니다. 연결을 확인하고 문안을 다시 수정해 주세요.')
+      } finally {
+        if (current === revision.current) setChecking(false)
+      }
+    }, 180)
   }
   async function create(ai: boolean) {
     wait(ai ? 'ai' : 'form')
     report('')
     review(false)
     try {
-      const paragraph = ai ? (await api<{ text: string }>('draft', base)).text : requests[kindIdx]
-      mark(ai ? 'AI 초안' : '기본 양식')
-      const recipient = kindIdx === 1 && target ? target.name + ' 담당자' : recipients[kindIdx]
-      edit(
-        [
-          '수신　' + recipient,
-          '제목　유성구 ' + dong + ' 미세먼지 측정망 ' + kind,
-          '',
-          lines[0],
-          lines[1],
-          ...lines.slice(2),
-          '',
-          paragraph,
-          ...(!ai && memo.trim() ? ['담당자 요청 사항　' + memo.trim()] : []),
-          '',
-          chosen.length ? '붙임　' + dong + ' 측정기 점검표.  끝.' : '붙임　없음.  끝.',
-        ].join('\n'),
-      )
+      showDraft(await api<Draft>('draft', { ...base, ai }))
     } catch {
-      report('AI 문단을 작성하지 못했습니다. 기본 양식으로 작성하거나 조치만 기록할 수 있습니다.')
+      report('초안을 불러오지 못했습니다. 서버 연결과 선택한 점검 대상을 확인하세요.')
     } finally {
       wait('')
     }
@@ -320,16 +287,21 @@ export function Notices({ data, index, s, prev, q, go }: Props) {
               <FileText />
               기본 양식
             </button>
-            <button className="btn primary" disabled={!available || !ready} onClick={() => create(true)}>
+            <button
+              className="btn primary"
+              disabled={!model.available || !ready}
+              onClick={() => create(true)}
+            >
               {busy === 'ai' ? <LoaderCircle className="spin" /> : <Sparkles />}
               {busy === 'ai' ? '작성 중…' : 'AI 초안 작성'}
             </button>
           </div>
-          {available && (
-            <p>AI는 서버 내에서 요청 문단을 작성합니다. 판정과 수치는 점검 결과에서 가져옵니다.</p>
+          {model.available ? (
+            <p>{model.name} · 요청 문단은 서버 안에서 작성하고 판정과 수치는 점검 기록에서 가져옵니다.</p>
+          ) : (
+            <p>로컬 모델 연결 전에는 기본 양식을 사용할 수 있습니다.</p>
           )}
-          {!available && <p>로컬 모델 연결 전에는 기본 양식을 사용할 수 있습니다.</p>}
-          {doc && <p>대상 또는 메모를 바꾸면 현재 초안이 초기화됩니다.</p>}
+          {draft && <p>대상 또는 메모를 바꾸면 현재 초안이 초기화됩니다.</p>}
           <button className="text-btn direct" disabled={!memo.trim()} onClick={() => save(false)}>
             <ClipboardCheck size={17} />
             통보문 없이 메모만 조치 이력에 저장
@@ -339,32 +311,47 @@ export function Notices({ data, index, s, prev, q, go }: Props) {
       <section className="card case-panel review">
         <div className="card-title">
           <h2>통보문 검토</h2>
-          {doc && <span className="count">{method}</span>}
+          {draft && <span className="count">{method}</span>}
+          {draft && doc !== draft.document && (
+            <button className="text-btn right" disabled={!!busy} onClick={() => showDraft(draft)}>
+              초안 복원
+            </button>
+          )}
         </div>
         {error && (
           <div className="message warn" role="alert">
             {error}
           </div>
         )}
-        {busy === 'ai' ? (
+        {busy === 'ai' || busy === 'form' ? (
           <Empty>
             <LoaderCircle className="spin" />
-            기기 판정과 메모를 바탕으로 요청 문단을 작성하고 있습니다.
+            {busy === 'ai'
+              ? '담당자 메모를 바탕으로 요청 문단을 작성하고 검증하고 있습니다.'
+              : '점검 근거를 불러오고 있습니다.'}
           </Empty>
-        ) : doc ? (
+        ) : draft ? (
           <>
+            {draft.message && (
+              <div role="status" className={'message ' + (method === '기본 양식' ? 'warn' : '')}>
+                {draft.message}
+              </div>
+            )}
             <textarea
               className="doc"
               aria-label="통보문 초안"
               value={doc}
               maxLength={16000}
-              onChange={(e) => {
-                edit(e.target.value)
-                review(false)
-              }}
+              disabled={!!busy}
+              onChange={(e) => updateDocument(e.target.value)}
             />
             <div className="row between">
               <h3>근거 대조</h3>
+              {checking && (
+                <span className="muted" aria-live="polite">
+                  확인 중…
+                </span>
+              )}
               <button
                 className="text-btn"
                 onClick={() => exportDevices(s, chosen, prev)}
@@ -374,25 +361,33 @@ export function Notices({ data, index, s, prev, q, go }: Props) {
                 붙임 점검표
               </button>
             </div>
-            {checks.map((c) => (
-              <div className={'verify ' + (!c.ok ? 'failed' : '')} key={c.label}>
-                {c.ok ? <CheckCircle2 /> : <AlertCircle />}
-                {c.label}
-                <b>{c.ok ? '일치' : '확인 필요'}</b>
-              </div>
-            ))}
-            {!valid && (
-              <p>
-                대상·근거 문장과 수치를 원본과 대조하거나 초안을 다시 작성하세요. 추가한 수치는 자동 검증할
-                수 없습니다.
-              </p>
-            )}
+            <div aria-live="polite">
+              {checks.map((c) => (
+                <div key={c.label}>
+                  <div className={'verify ' + (!c.ok ? 'failed' : '')}>
+                    {c.ok ? <CheckCircle2 /> : <AlertCircle />}
+                    {c.label}
+                    <b>{c.ok ? (c.label === '요청 문단' ? '규칙 통과' : '일치') : '확인 필요'}</b>
+                  </div>
+                  {!c.ok && <p className="check-detail">{c.reason}</p>}
+                </div>
+              ))}
+            </div>
             <label className="consent">
-              <input type="checkbox" checked={reviewed} onChange={(e) => review(e.target.checked)} />
+              <input
+                type="checkbox"
+                disabled={!!busy}
+                checked={reviewed}
+                onChange={(e) => review(e.target.checked)}
+              />
               수신처, 요청 내용, 인용 수치를 원자료와 대조했습니다.
             </label>
             <div className="actions">
-              <button className="btn" onClick={() => download(dong + '_통보문.txt', doc)}>
+              <button
+                className="btn"
+                disabled={!valid || !!busy}
+                onClick={() => download(dong + '_통보문.txt', doc)}
+              >
                 <Download />
                 문안 저장
               </button>
@@ -538,6 +533,7 @@ export function Records({ data, s, q, go }: Props) {
         <Modal title={item.dong + ' · ' + item.kind} close={() => open(undefined)}>
           <p>
             {item.created} 저장 · {item.round}차 점검 · {item.method}
+            {item.model && ' · ' + item.model}
           </p>
           {item.facility && <p>안내 시설　{item.facility}</p>}
           {item.memo && (

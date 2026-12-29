@@ -65,6 +65,7 @@ export type RecordItem = {
   document: string
   created: string
   method: string
+  model?: string
   facility?: string
 }
 export type MapData = {

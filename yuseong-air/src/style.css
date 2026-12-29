@@ -1231,6 +1231,14 @@ pre {
   margin: 8px 0;
   color: var(--ink);
 }
+.review .check-detail {
+  margin: 0 0 12px 24px;
+  color: var(--ink);
+  font-size: 0.88rem;
+}
+.review .message {
+  margin: 14px 0;
+}
 .verify b {
   margin-left: auto;
 }

@@ -67,14 +67,44 @@ try {
   const original = await draft.inputValue()
   assert.equal(await page.locator('.verify.failed').count(), 0)
   await draft.fill(original.replace('등록 측정기 9대', '등록 측정기 99대'))
+  await page.locator('.verify.failed').first().waitFor()
   assert.equal(await page.locator('.verify.failed').count(), 1)
+  assert(await btn('문안 저장').isDisabled())
   await page.locator('.consent input').check()
   assert(await btn('확정 및 이력 저장').isDisabled())
   await draft.fill(original)
   assert(await btn('확정 및 이력 저장').isDisabled())
+  async function rejectEdit(text) {
+    await draft.fill(text)
+    await page.locator('.verify.failed').first().waitFor()
+    await page.locator('.consent input').check()
+    assert(await btn('문안 저장').isDisabled())
+    assert(await btn('확정 및 이력 저장').isDisabled())
+    await btn('초안 복원').click()
+    assert.equal(await page.locator('.verify.failed').count(), 0)
+  }
+  await rejectEdit(original.replace(/A2AAAA[A-Z0-9]{10}/, 'A2AAAA000000FFFF'))
+  await rejectEdit(original.replace(/붙임.*/, '붙임　없음.  끝.'))
+  for (const paragraph of [
+    '',
+    '현장에서 고장이 확정되었습니다.',
+    '이상 의심 유형이 없으므로 회신해 주시기 바랍니다.',
+    '선택한 측정기 5대를 확인해 주시기 바랍니다.',
+  ]) {
+    const parts = original.split('\n\n')
+    parts[2] = paragraph
+    await rejectEdit(parts.join('\n\n'))
+  }
+  const edited = original.split('\n\n')
+  edited[2] = '선택한 측정기 1대를 점검해 주시기 바랍니다.'
+  await draft.fill(edited.join('\n\n'))
+  await page.locator('.verify').first().waitFor()
+  assert.equal(await page.locator('.verify.failed').count(), 0)
+  await btn('초안 복원').click()
   if (process.env.TEST_AI) {
     await btn('AI 초안 작성').click()
-    await draft.waitFor({ timeout: 90000 })
+    await draft.waitFor({ timeout: 260000 })
+    assert.equal(await page.locator('.review .count').textContent(), 'AI 초안')
     assert.equal(await page.locator('.verify.failed').count(), 0)
     console.log('Local AI draft:', (await draft.inputValue()).split('\n').at(-3))
   }
@@ -101,7 +131,11 @@ try {
   assert(first[1].includes('2026-11-01 04:00'))
   await page.locator('tbody tr button').first().click()
   await btn('기본 양식').click()
-  assert((await draft.inputValue()).includes('26 µg/m³'))
+  const facilityDoc = await draft.inputValue()
+  assert(facilityDoc.includes('26 µg/m³'))
+  await rejectEdit(facilityDoc.replace('26 µg/m³', '62 µg/m³'))
+  await rejectEdit(facilityDoc.replace(/^수신.+/, '수신　다른 시설 담당자'))
+  await rejectEdit(facilityDoc.replace(/직선거리는 [0-9.]+ km/, '직선거리는 400 km'))
   assert.equal(await page.locator('.verify.failed').count(), 0)
   await go('dashboard?round=1')
   await page.waitForSelector('.stat')
@@ -171,9 +205,148 @@ try {
       assert.equal(overflow, 0, p + ' overflow at ' + width)
     }
   }
+  await page.setViewportSize({ width: 1366, height: 900 })
+  let fallback = 0
+  const jobs = [
+    [2, '구즉동', 0, '0008', '전원과 기둥 통신 상태 확인 요청'],
+    [1, '신성동', 0, '013B', '보고 주기와 수신 상태를 확인하고 조치 결과를 회신해 주세요.'],
+    [2, '상대동', 0, '026E', '연속 미갱신 구간의 통신 상태 확인과 조치 일정 회신 요청'],
+    [1, '관평동', 0, '0110', '무보고와 영점 고착이 동시에 나타난 원인을 확인해 주세요.'],
+    [2, '구즉동', 3, '', '현장 방문 전 담당 부서에 사전 연락을 부탁드립니다.'],
+    [2, '상대동', 2, '', '현장에서 전원 표시등과 통신 상태를 확인한 뒤 결과를 공유해 주세요.'],
+    [1, '온천1동', 2, '0001', '기둥 전원과 측정기 연결 상태를 확인해 주세요.'],
+    [
+      1,
+      '관평동',
+      1,
+      '',
+      '학교에 측정소명과 관측시각을 함께 알리고 최신 자료 재확인 요청',
+      '대전용산초등학교',
+    ],
+    [2, '관평동', 1, '', '', '대전용산초등학교'],
+    [
+      1,
+      '구즉동',
+      1,
+      '',
+      '인근 측정소의 관측값은 시설 자체 측정값과 다를 수 있음을 알려주세요.',
+      '구즉초등학교',
+    ],
+  ]
+  let n = 0
+  for (const [round, dong, ki, suffix, memo, facility] of jobs) {
+    const s = data.surveys[round - 1],
+      loc = s.devices.filter((v) => v.dong === dong)
+    const selected = facility ? [] : loc.filter((v) => (suffix ? v.id.endsWith(suffix) : v.flags.length))
+    const kind = ['원인 확인·복구 요청', '대체 정보 안내', 'CCTV 기둥 점검', '기타 조치'][ki]
+    const link =
+      'notice?' +
+      new URLSearchParams({
+        round,
+        dong,
+        ...(facility ? { facility } : suffix ? { id: selected[0].id } : {}),
+      })
+    await go(link)
+    await page.locator('.pick-list').waitFor()
+    await page.getByLabel('조치 유형').selectOption({ label: kind })
+    if (facility && (await page.locator('.pick-list :checked').count())) await btn('선택 해제').click()
+    assert.equal(await page.locator('.pick-list :checked').count(), selected.length)
+    if (memo) await page.getByLabel('담당자 메모').fill(memo)
+    const useAI = process.env.TEST_NOTICES === '1'
+    const start = Date.now()
+    const [response] = await Promise.all([
+      page.waitForResponse((r) => r.url() === base + 'api/draft', { timeout: 260000 }),
+      btn(useAI ? 'AI 초안 작성' : '기본 양식').click(),
+    ])
+    const result = await response.json()
+    await draft.waitFor()
+    const ms = Date.now() - start
+    const doc = await draft.inputValue()
+    const rows = doc.split('\n')
+    const recipient =
+      facility ||
+      ['대전광역시 미세먼지 측정망 담당 부서', '', '유성구 방범 CCTV 담당 부서', '유성구 환경 담당 부서'][
+        ki
+      ]
+    const defects = []
+    if (
+      !rows[0].includes(recipient) ||
+      !rows[1].includes(dong) ||
+      !rows[1].includes(kind) ||
+      !rows.at(-1).startsWith('붙임') ||
+      !rows.at(-3).trim()
+    )
+      defects.push('format')
+    if (
+      !doc.includes(s.start + ' ~ ' + s.end) ||
+      !doc.includes(
+        '등록 측정기 ' +
+          loc.length +
+          '대 중 실효 기기는 ' +
+          loc.filter((d) => !d.flags.length).length +
+          '대',
+      )
+    )
+      defects.push('summary')
+    if ((doc.match(/A2AAAA[A-Z0-9]{10}/g) || []).length !== selected.length) defects.push('number of IDs')
+    for (const d of selected) {
+      const row = rows.find((t) => t.includes(d.id)) || ''
+      if (
+        !row.includes(((100 * (d.codes.match(/r/g) || []).length) / s.valid).toFixed(1) + '%') ||
+        d.flags.some((f) => !row.includes(f))
+      )
+        defects.push('device')
+      if (
+        d.flags.includes('0 고착')
+          ? !row.includes(d.positive + '회') || !row.includes(d.zero + '회')
+          : !row.includes(d.silence + '분')
+      )
+        defects.push('evidence')
+    }
+    if (facility) {
+      const f = data.facilities.find((f) => f.name === facility && f.dong === dong)
+      if (!doc.includes(f.km.toFixed(2) + ' km') || !doc.includes(f.station)) defects.push('distance')
+      if (
+        round === 1
+          ? !doc.includes('관평동 측정소에서 2026-11-01 04:00') || !doc.includes('26 µg/m³')
+          : !doc.includes('관측값은 확보되지 않았습니다') || doc.includes('µg/m³')
+      )
+        defects.push('observation')
+    }
+    const failed = await page.locator('.verify.failed').allTextContents()
+    await page.locator('.consent input').check()
+    const eligible = await btn('확정 및 이력 저장').isEnabled()
+
+    assert.deepEqual(defects, [])
+    if (useAI)
+      console.log(
+        'AI notice',
+        ++n,
+        JSON.stringify({
+          round,
+          dong,
+          ms,
+          method: result.method,
+          attempts: result.attempts,
+          failed,
+          text: result.text,
+        }),
+      )
+    if (result.method !== (useAI ? 'AI 초안' : '기본 양식')) fallback++
+    assert.deepEqual(failed, [])
+    assert(eligible)
+    await btn('확정 및 이력 저장').click()
+    await page.locator('.message.success').waitFor()
+    await page.locator('tbody tr').first().click()
+    assert.equal(await page.locator('dialog pre').textContent(), doc)
+    await btn('닫기').click()
+    await page.locator('dialog').waitFor({ state: 'detached' })
+  }
+  assert.equal(fallback, 0, 'AI output must pass without falling back to a template')
+
   assert.deepEqual(err, [])
   console.log(
-    'Passed: both periods, exports, drill-down, evidence, review, records, filters, search, theme, navigation, map modes, swipe and 45 responsive layouts.',
+    'Passed: both periods, exports, drill-down, evidence, review, records, filters, search, theme, navigation, map modes, swipe, 45 responsive layouts, 10 notices, saved documents and invalid edits.',
   )
 } finally {
   await browser.close()
