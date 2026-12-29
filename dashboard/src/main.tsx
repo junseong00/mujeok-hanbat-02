@@ -13,6 +13,7 @@ import {
   type Page,
 } from './domain'
 import { Modal, usePressFeedback } from './ui'
+import { atmosphere } from './Atmosphere'
 import { Dashboard } from './Dashboard'
 import { Devices, Facilities } from './Inspection'
 import { Notices, Records } from './Cases'
@@ -77,11 +78,12 @@ function App({ data, map }: { data: Data; map: MapData }) {
     }
   }, [])
   useEffect(() => {
-    document.title = nav[pos] + ' · 유성에어 v2'
+    document.title = nav[pos] + ' · 유성에어 v3'
   }, [pos])
   const props = { data, s, prev, index, q, go }
   return (
     <>
+      {atmosphere}
       <Navigation page={page} index={index} data={data} go={go} guide={() => setGuide(true)} />
       <div className="workspace">
         <main className="shell">

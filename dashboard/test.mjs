@@ -171,6 +171,7 @@ try {
     await input.fill(id.toLowerCase())
     await input.press('Enter')
     await page.locator('tbody .mono').filter({ hasText: id }).waitFor()
+    assert.equal(await page.locator('html').getAttribute('data-theme'), 'day', 'Search must preserve theme')
     assert.equal(await page.locator('tbody tr').count(), 1)
     await btn('초기화').click()
   }
@@ -196,6 +197,43 @@ try {
   await page.mouse.up()
   await page.locator('dialog').waitFor({ state: 'detached' })
   await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.setViewportSize({ width: 1440, height: 836 })
+  await go()
+  await page.locator('.overview').waitFor()
+  await page.evaluate(() => document.fonts.ready)
+  for (const theme of ['day', 'night']) {
+    assert.equal(await page.locator('html').getAttribute('data-theme'), theme)
+    const layout = await page.evaluate(() => {
+      const rail = document.querySelector('.rail')
+      const layer = document.querySelector('.atmosphere')
+      const frost = getComputedStyle(rail, '::before')
+      const rect = layer.getBoundingClientRect()
+      return {
+        layers: document.querySelectorAll('.atmosphere').length,
+        viewport: [rect.x, rect.y, rect.width, rect.height],
+        pointer: getComputedStyle(layer).pointerEvents,
+        rail: [
+          getComputedStyle(rail).borderRightWidth,
+          getComputedStyle(rail).boxShadow,
+          getComputedStyle(rail).filter,
+        ],
+        frost: frost.backdropFilter,
+        panels: [...document.querySelectorAll('.overview > .card')].map(
+          (el) => getComputedStyle(el).backgroundColor,
+        ),
+        visible: document.querySelector('.overview').getBoundingClientRect().bottom <= innerHeight,
+      }
+    })
+    assert.equal(layout.layers, 1)
+    assert.deepEqual(layout.viewport, [0, 0, 1440, 836])
+    assert.equal(layout.pointer, 'none')
+    assert.deepEqual(layout.rail, ['0px', 'none', 'none'])
+    assert.match(layout.frost, /blur\(16px\)/)
+    assert.deepEqual(layout.panels, Array(3).fill(theme === 'day' ? 'rgb(255, 255, 255)' : 'rgb(23, 36, 58)'))
+    assert.ok(layout.visible)
+    await btn('다크 모드').click()
+  }
+  console.log('Passed v3: one shared backdrop and opaque data panels at 1440×836 in both themes.')
   for (const width of [320, 375, 390, 640, 768, 880, 1024, 1280, 1600]) {
     await page.setViewportSize({ width, height: 900 })
     for (const p of ['dashboard', 'devices', 'facilities', 'notice', 'history']) {

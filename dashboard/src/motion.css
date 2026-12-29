@@ -108,24 +108,26 @@
 .export-pair {
   display: flex;
   align-items: center;
-  border-radius: 13px;
-  background: #345fe9;
-  box-shadow: 0 4px 12px #244eb633;
+  border-radius: var(--button-radius);
+  background: linear-gradient(112deg, #2854e8, var(--primary) 50%, #477aff);
+  box-shadow: 0 4px 14px #244eb62b;
   transition: translate 0.28s var(--ease);
 }
-:root[data-theme='night'] .export-pair {
-  background: #416bf2;
-}
-.export-pair .btn.primary {
+:root .export-pair .btn.primary {
+  background: transparent;
   box-shadow: none;
   border-color: transparent;
 }
+:root .export-pair .btn.primary:not(:disabled):hover {
+  background: #ffffff1a;
+  transform: none;
+}
 .export-pair .btn.export-main {
-  border-radius: 12px 0 0 12px;
+  border-radius: var(--button-radius) 0 0 var(--button-radius);
   padding-right: 13px;
 }
 .export-pair .btn.export-more {
-  border-radius: 0 12px 12px 0;
+  border-radius: 0 var(--button-radius) var(--button-radius) 0;
   padding: 0;
   width: 38px;
 }
@@ -259,10 +261,10 @@
   padding: 18px 22px;
 }
 .breakdown[data-index='1'] {
-  --tone: #18b99e;
+  --tone: var(--success);
 }
 .breakdown[data-index='2'] {
-  --tone: #fb8554;
+  --tone: var(--warning);
 }
 .breakdown[data-index='3'] {
   --tone: var(--alert);

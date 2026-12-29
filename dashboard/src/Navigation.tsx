@@ -85,6 +85,8 @@ function Finder({ s, data, select }: { s: Survey; data: Data; select: Navigate }
           onKeyDown={(e) => {
             if (e.nativeEvent.isComposing || !list.length) return
             if (e.key === 'Enter') {
+              // Closing the dialog restores focus to the previous button before native activation.
+              e.preventDefault()
               select(list[pos].page, list[pos].params)
               return
             }
@@ -151,6 +153,7 @@ export function Navigation({
   const rail = useRef<HTMLElement>(null)
   useLayoutEffect(() => {
     document.documentElement.dataset.theme = dark ? 'night' : 'day'
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', dark ? '#0b1426' : '#f6faff')
     document.documentElement.classList.toggle('folded', collapsed)
     storePreference('night', dark)
     storePreference('compact', collapsed)
@@ -228,7 +231,7 @@ export function Navigation({
     >
       <img src="/air.svg" alt="" />
       <span>유성에어</span>
-      <span className="version">v2</span>
+      <span className="version">v3</span>
     </a>
   )
   const title = collapsed ? '사이드바 펼치기' : '사이드바 접기'

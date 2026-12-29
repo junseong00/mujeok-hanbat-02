@@ -1,13 +1,13 @@
 {
   "name": "yuseong-air",
-  "version": "2.0.0",
+  "version": "3.0.0",
   "private": true,
   "type": "module",
   "scripts": {
     "data": "./.venv/bin/python -B prepare.py",
     "dev": "vite --host 127.0.0.1",
     "build": "tsc --noEmit && vite build",
-    "start": "./.venv/bin/python -B server.py",
+    "start": "AIR_PORT=${AIR_PORT:-8175} ./.venv/bin/python -B server.py",
     "test": "node test.mjs"
   },
   "dependencies": {

@@ -1,4 +1,4 @@
-<h1 align="center"><img src="dashboard/public/air.svg" width="42" height="38" alt=""> 유성에어 v2</h1>
+<h1 align="center"><img src="dashboard/public/air.svg" width="42" height="38" alt=""> 유성에어 v3</h1>
 
 <p align="center">
   <strong>대전광역시 유성구 미세먼지 측정망 점검 대시보드</strong><br>
@@ -7,7 +7,7 @@
 
 <p align="center">
   <a href="#점검-결과">점검 결과</a> ·
-  <a href="#v2-둘러보기">v2 둘러보기</a> ·
+  <a href="#v3-둘러보기">v3 둘러보기</a> ·
   <a href="#상대동-점검-사례">상대동 점검 사례</a> ·
   <a href="#ai-통보문">AI 통보문</a> ·
   <a href="#학교와-복지시설-안내">시설 안내</a> ·
@@ -23,6 +23,7 @@
 <p align="center">
   <a href="docs/images/dashboard-light.png">라이트 모드</a> ·
   <a href="docs/images/dashboard-dark.png">다크 모드</a> ·
+  <a href="docs/v3-design-brief.md">v3 디자인 요청 원문과 레퍼런스</a> ·
   <a href="dashboard/README.md">사용 가이드</a> ·
   <a href="dashboard/">대시보드 소스 코드</a>
 </p>
@@ -41,7 +42,9 @@
 
 [대전 스마트시티 데이터허브 수집 자료](data/samples/djhub/) · [기기 판정 기준](scripts/analyze_sensors.py) · [대시보드 집계 코드](dashboard/prepare.py)
 
-## v2 둘러보기
+## v3 둘러보기
+
+라이트 모드와 다크 모드 모두 사이드바에서 본문까지 등고선이 이어집니다. 메뉴 뒤에는 반투명 유리 효과를 적용하고 지도와 차트는 글자와 수치를 선명하게 읽을 수 있도록 불투명한 카드에 담았습니다.
 
 **점검 필요 지역** 카드를 펼치면 행정동별 등록 대수와 실효 대수를 비교할 수 있습니다. **상대동**을 누르면 등록된 측정기 5대의 판정과 마지막 측정시각이 표시됩니다.
 
@@ -62,7 +65,7 @@
 - **점검표 받기** — **점검표 내보내기**를 누르면 전체 기기의 CSV를 받습니다. 옆 화살표에서 **우선 점검 지역**을 선택하면 2차 기준 세 동의 등록 기기 23대만 포함됩니다.
 - **기록 복원하기** — 조치 이력을 삭제했다면 알림에서 **되돌리기**를 누르세요. 알림을 닫은 뒤에도 **조치 이력 → 휴지통 → 복원**으로 기록을 되살릴 수 있습니다.
 
-[측정기 정렬, 키보드 조작과 동작 줄이기](dashboard/README.md#v2에서-달라진-점)
+[측정기 정렬, 키보드 조작과 동작 줄이기](dashboard/README.md#화면-조작-방법)
 
 ## 상대동 점검 사례
 
@@ -115,7 +118,7 @@ npm run build
 npm start
 ```
 
-실행 후 [로컬 대시보드](http://localhost:8174)를 엽니다. VS Code로 원격 서버에 접속했다면 **포트 → 포트 전달**에서 `8174`를 추가하고 표시된 로컬 주소를 엽니다.
+실행 후 [로컬 대시보드](http://localhost:8175)를 엽니다. VS Code로 원격 서버에 접속했다면 **포트 → 포트 전달**에서 `8175`를 추가하고 표시된 로컬 주소를 엽니다.
 
 ## 공공데이터 카탈로그
 
