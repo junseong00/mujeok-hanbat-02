@@ -76,11 +76,11 @@ def answer(d, s, data):
             {"title": title, "text": text, "page": page, "params": dict(round=survey["uid"], **params)}
         )
 
-    def device(v):
+    def device(v, context=""):
         flags = " · ".join("간헐 보고" if f == "간헐" else f for f in v["flags"]) or v["state"]
         add(
             v["dong"] + " · " + v["id"],
-            f"{flags} · 보고율 {v['rateLabel']} · 마지막 측정 {v['last']}. "
+            f"{context}{flags} · 보고율 {v['rateLabel']} · 마지막 측정 {v['last']}. "
             + (v["hold"] or "")
             + (" 현장 확인 " + v["field"] if v["field"] else " 현장 복구 기록 없음."),
             search=v["id"],
@@ -142,8 +142,61 @@ def answer(d, s, data):
         return result
     if not districts and re.search(r"[가-힣0-9]{2,}동(?:은|에서|을|의|에|\s|$)", q):
         return result
-    if re.search(r"이전|지난|전회|비교|신규|새로|해제", q) and not previous:
+    transition = "무보고" in q and re.search(r"전환|바뀐|바뀌|변경|변화|차이", q)
+    if not previous and (transition or re.search(r"이전|지난|전회|비교|신규|새로|해제|재관측", q)):
         result["reason"] = "자료 부족 · 이 회차에 연결된 이전 점검이 없습니다."
+        return result
+
+    # These terms identify specific sets from the analysis. Keep each evidence link scoped
+    # to the displayed IDs even if the model would classify the question more generally.
+    scoped = [v for v in s["devices"] if not districts or v["dong"] in q]
+
+    def subset(title, explanation, selected):
+        if selected:
+            add(f"{title} {len(selected)}대", explanation, ids=",".join(v["id"] for v in selected))
+        else:
+            add(f"{title} 0대", explanation, "dashboard")
+
+    if "무보고" in q and not re.search(r"원인|공통|동시|복구|해제|지속|신규 등록|보류", q):
+        current = [v for v in scoped if "무보고" in v["flags"]]
+        new = [v for v in current if v["change"] == "신규"]
+        switched = [v for v in current if v["became_no_report"] is True]
+        if transition or re.search(r"신규|새로", q):
+            if transition:
+                subset(
+                    "무보고 전환", "직전 회차에 보고가 있었고 이번 회차에 무보고로 바뀐 기기입니다.", switched
+                )
+            subset("신규 무보고", "직전 회차 실효에서 이번 회차 무보고로 바뀐 기기입니다.", new)
+            if transition:
+                prior = {v["id"]: v for v in previous["devices"]}
+                for v in switched:
+                    if v["change"] == "지속":
+                        old = " · ".join(prior[v["id"]]["flags"])
+                        device(v, f"전회 {old} → 현재 ")
+            subset("현재 무보고", "이전부터 무보고였던 기기도 포함합니다.", current)
+            return result
+
+    if "이상" in q and re.search(r"유형|중복", q) and not re.search(r"신규|지속|해제", q):
+        flagged = [v for v in scoped if v["flags"]]
+        total = sum(len(v["flags"]) for v in flagged)
+        subset("이상 의심", f"기기 ID로 한 번씩 셉니다. 중복 포함 유형 합계는 {total}건입니다.", flagged)
+        for v in flagged:
+            if len(v["flags"]) > 1:
+                device(v)
+        return result
+
+    if "재관측" in q:
+        subset(
+            "갱신 재관측",
+            "직전 회차 이후 더 늦은 측정시각을 확인했습니다.",
+            [v for v in scoped if v["resumed"]],
+        )
+        subset(
+            "이상 의심 해제",
+            "직전 이상 의심에서 실효로 바뀐 기기입니다.",
+            [v for v in scoped if v["change"] == "해제"],
+        )
+        subset("현장 복구 확인", "현장 증빙이 등록된 기기만 셉니다.", [v for v in scoped if v["field"]])
         return result
 
     topic = next(
@@ -199,7 +252,7 @@ def answer(d, s, data):
     elif topic == "상태 변화":
         for r in districts:
             area(r)
-        selected = [v for v in s["devices"] if not districts or v["dong"] in q]
+        selected = scoped
         for flag in ("무보고", "간헐", "저보고", "이상값"):
             if flag in q:
                 selected = [v for v in selected if flag in v["flags"]]

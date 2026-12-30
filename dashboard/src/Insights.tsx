@@ -71,7 +71,14 @@ function Ask({ s, go, close }: { close: () => void } & Props) {
         )}
       </form>
       <div className="shortcuts">
-        {['정기 점검 요약', '우선 점검 지역', '동시 미갱신 후보', '0110 판정', '상대동 학교'].map((q) => (
+        {[
+          '정기 점검 요약',
+          '우선 점검 지역',
+          '동시 미갱신 후보',
+          '노은2동 무보고 전환',
+          '0110 판정',
+          '상대동 학교',
+        ].map((q) => (
           <button
             key={q}
             disabled={busy}

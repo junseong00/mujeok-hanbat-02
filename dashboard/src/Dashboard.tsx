@@ -299,6 +299,8 @@ export function Dashboard({ s, prev, map, go, guide, data }: Props) {
         '전체 판정 보류(대)',
         '근거 버전',
         '원본 회차 버전',
+        '신규 무보고(전회 실효, 대)',
+        '무보고 전환(전회 보고, 대)',
       ],
       ...list.map((d) => [
         s.start,
@@ -319,6 +321,8 @@ export function Dashboard({ s, prev, map, go, guide, data }: Props) {
         d.pending,
         s.revision,
         s.inputRevision,
+        d.new_no_report ?? '',
+        d.became_no_report ?? '',
       ]),
     ])
   }
@@ -475,6 +479,12 @@ export function Dashboard({ s, prev, map, go, guide, data }: Props) {
               </button>
             ))}
           </div>
+          {detail.became_no_report != null && detail.nr > 0 && (
+            <p>
+              현재 무보고 {detail.nr}대 중 전회에 보고가 있었던 기기는 {detail.became_no_report}대입니다. 이
+              중 전회에 실효였던 신규 무보고 기기는 {detail.new_no_report}대입니다.
+            </p>
+          )}
           <h3>권장 조치</h3>
           <p>
             {detail.priority === null

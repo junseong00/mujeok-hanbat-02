@@ -272,6 +272,11 @@ try {
       await page.locator('.insights').waitFor()
       const source = JSON.parse(await readFile('../var/history/rounds/' + s.uid + '.json', 'utf8'))
       assert.equal(source.revision, s.inputRevision)
+      const districts = parseCsv(await captured('진단표 CSV 저장'))
+      assert.deepEqual(
+        districts.find((r) => r[2] === '노은2동').slice(-2),
+        s.round === 2 ? ['6', '7'] : ['', ''],
+      )
       const records = parseCsv(await captured('점검표 내보내기'))
       assert.equal(records.length, source.registered)
       for (const v of source.devices) {
@@ -333,6 +338,28 @@ try {
         !doc.includes('µg/m³'),
     )
     await go()
+    for (const [title, n] of [
+      ['무보고 전환', 7],
+      ['신규 무보고', 6],
+      ['현재 무보고', 11],
+    ]) {
+      await page.locator('.subtitle .ask-launch').click()
+      await page.locator('.answer-list').waitFor()
+      await btn('노은2동 무보고 전환').click()
+      await page
+        .locator('.answer-list')
+        .getByText(title + ' ' + n + '대', { exact: true })
+        .click()
+      await page.locator('.device-table').waitFor()
+      const rows = parseCsv(await captured('점검표 내보내기'))
+      assert.equal(rows.length, n)
+      assert(rows.every((r) => r[2] === '노은2동' && r[4] === '무보고'))
+      assert.equal(
+        rows.some((r) => r[3].endsWith('014F')),
+        n !== 6,
+      )
+      await go()
+    }
     await page.locator('.heat summary').click()
     assert.equal(await page.locator('.heat-row button').count(), 312)
     assert.equal((await page.locator('.heat-row button:not(:disabled)').count()) > 0, true)
@@ -578,6 +605,13 @@ try {
     if (result.method !== (useAI ? 'AI 초안' : '기본 양식')) fallback++
     assert.deepEqual(failed, [])
     assert(eligible)
+    if (!process.env.TEST_COMPARE) {
+      await rejectEdit(
+        doc.replace('등록 측정기 ' + loc.length + '대', '등록 측정기 ' + (loc.length + 1) + '대'),
+      )
+      assert.equal(await draft.inputValue(), doc)
+      await page.locator('.consent input').check()
+    }
     await btn('확정 및 이력 저장').click()
     await page.locator('.message.success').waitFor()
     await page.locator('tbody tr').first().click()

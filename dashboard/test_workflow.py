@@ -161,6 +161,32 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual(restored["evidence"][0]["valid"], s["valid"])
         self.assertEqual(self.request("author", "draft", self.case)["document"].count("history-2"), 1)
 
+    def test_comparison_subsets(self):
+        def query(text):
+            return self.request("viewer", "ask", dict(self.ref, question=text, ai=True))["rows"]
+
+        with patch.object(self.server.writer, "available", return_value=False):
+            self.assertFalse(query("1차 노은2동 무보고 전환"))
+            self.assertFalse(query("1차 갱신 재관측"))
+            rows = query("노은2동 무보고 전환 기기를 알려줘")
+            groups = {v["title"]: set(v["params"]["ids"].split(",")) for v in rows if "ids" in v["params"]}
+            new = groups["신규 무보고 6대"]
+            self.assertEqual(len(new), 6)
+            self.assertEqual(groups["무보고 전환 7대"] - new, {"A2AAAA000000014F"})
+            self.assertEqual(len(groups["현재 무보고 11대"] - groups["무보고 전환 7대"]), 4)
+            self.assertTrue(any("전회 간헐" in v["text"] for v in rows))
+            self.assertEqual(query("노은2동 신규 무보고")[0]["title"], "신규 무보고 6대")
+            self.assertEqual(query("2차 무보고 전환")[0]["title"], "무보고 전환 8대")
+            rows = query("이상 의심 기기와 유형별 중복 건수")
+            self.assertEqual(rows[0]["title"], "이상 의심 64대")
+            self.assertIn("65건", rows[0]["text"])
+            self.assertIn("0177", rows[1]["title"])
+            rows = query("갱신 재관측과 해제, 현장 복구")
+            self.assertEqual(
+                [v["title"] for v in rows], ["갱신 재관측 1대", "이상 의심 해제 0대", "현장 복구 확인 0대"]
+            )
+            self.assertEqual(rows[0]["params"]["ids"], "A2AAAA000000013B")
+
     def test_questions(self):
         def query(text):
             return self.request("viewer", "ask", dict(self.ref, question=text))["rows"]

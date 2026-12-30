@@ -35,6 +35,8 @@ export type District = {
   reg: number
   eff: number
   nr: number
+  new_no_report: number | null
+  became_no_report: number | null
   zero: number
   school: number
   welfare: number
