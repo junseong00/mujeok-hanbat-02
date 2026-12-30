@@ -72,16 +72,16 @@ def validated(raw, key=None):
     data = json.loads(raw)
     if not isinstance(data, dict):
         raise ValueError("not_object")
-    if key:
-        # 성공 응답의 임의 필드에 키가 되돌아온 경우에도 원문 전체를 폐기한다.
-        decoded = unquote(json.dumps(data, ensure_ascii=False))
-        if unquote(key) in decoded or "servicekey" in decoded.lower():
-            raise ValueError("credential_echo")
     code = str(data.get("resultCode"))
     if code in STOP_CODES:
         raise PermissionError(code)
     if code != "00":
         raise ValueError("api_error")
+    if key:
+        # 성공 응답의 임의 필드에 키가 되돌아온 경우에도 원문 전체를 폐기한다.
+        decoded = unquote(json.dumps(data, ensure_ascii=False))
+        if key in decoded or unquote(key) in decoded or "servicekey" in decoded.lower():
+            raise ValueError("credential_echo")
     rows = data.get("resultList")
     if (not isinstance(rows, list) or not rows or int(data["totalCount"]) != len(rows)
             or int(data["pageNo"]) != 1):
@@ -94,7 +94,9 @@ def validated(raw, key=None):
         ids.add(rid)
         if not isinstance(row["neighborhood"], str) or not row["neighborhood"].strip():
             raise ValueError("bad_dong")
-        dt.datetime.strptime(row["date"], "%Y-%m-%d %H:%M:%S")
+        stamp = dt.datetime.strptime(row["date"], "%Y-%m-%d %H:%M:%S")
+        if stamp.isoformat(sep=" ") != row["date"]:
+            raise ValueError("bad_date")
         for field in ("valuePm10", "valuePm25", "deviceStatus"):
             if type(row[field]) not in (float, int) or not math.isfinite(row[field]):
                 raise ValueError("bad_number")
@@ -105,15 +107,15 @@ def sample(db, scheduled, key, fetch=request, clock=now):
     ledger.reserve(db, scheduled, clock())
     result = {}
     try:
-        http, raw = fetch(key)
-        result.update(http=http, response=clock())
+        status_code, raw = fetch(key)
+        result.update(http=status_code, response=clock())
     except (OSError, http.client.HTTPException, ValueError) as exc:
         result.update(status="failed", detail=type(exc).__name__)
     else:
-        if http in (401, 403, 429):
-            result.update(status="stopped", detail=f"http_{http}")
-        elif http != 200:
-            result.update(status="failed", detail=f"http_{http}")
+        if status_code in (401, 403, 429):
+            result.update(status="stopped", detail=f"http_{status_code}")
+        elif status_code != 200:
+            result.update(status="failed", detail=f"http_{status_code}")
         else:
             try:
                 rows = validated(raw, key)
@@ -181,6 +183,8 @@ def run(db):
                 published = at.date()
             else:
                 log("period_publish_failed")
+                if at >= stop:
+                    return 1
         if at >= stop:
             log("campaign_ended")
             return 0
@@ -197,6 +201,9 @@ def main():
     except BlockingIOError:
         log("collector_already_running")
         return 3
+    except KeyboardInterrupt:
+        log("collector_interrupted")
+        return 130
     except Exception as exc:
         log(f"collector_stopped error={type(exc).__name__}")
         return 1

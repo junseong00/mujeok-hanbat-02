@@ -1,0 +1,14 @@
+[
+  {
+    "round": 1,
+    "start": "2026-10-31T05:05:00+09:00",
+    "end_exclusive": "2026-11-01T04:56:00+09:00",
+    "manifest_sha256": "72886971d56c0626245bc7ddee57dc2bb0db18908d34bf9ecf5904e4c3e0b273"
+  },
+  {
+    "round": 2,
+    "start": "2026-11-03T17:21:00+09:00",
+    "end_exclusive": "2026-11-04T17:18:00+09:00",
+    "manifest_sha256": "6486c9ed1e0110aa378bf58cbd5266474e397fd4358bbd635ce6fbbd11e25bde"
+  }
+]
