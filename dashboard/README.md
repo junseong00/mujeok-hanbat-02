@@ -99,7 +99,7 @@
 
 이미 서버가 실행 중이면 [유성에어 열기](http://localhost:8176)를 선택하세요. VS Code로 원격 서버에 접속했다면 **포트 → 포트 전달**에서 `8176`를 추가하고 표시된 로컬 주소를 엽니다.
 
-처음 설치할 때는 Linux에서 Git으로 복제한 저장소의 최상위 폴더에서 시작합니다. Node.js와 npm, uv가 필요합니다.
+처음 설치할 때는 Linux에서 Git으로 복제한 저장소의 최상위 폴더에서 시작합니다. Node.js와 npm, uv가 필요합니다. 먼저 [행정경계 원본과 해시](../analysis_v4/README.md#재현과-입력-검증)를 확인하고 원본을 `dashboard/var/admin.geojson`에 두거나 `AIR_BOUNDARY`에 해당 파일의 절대 경로를 지정하세요.
 
 ```bash
 cd dashboard
