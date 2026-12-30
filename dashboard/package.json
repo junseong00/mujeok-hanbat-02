@@ -1,14 +1,15 @@
 {
   "name": "yuseong-air",
-  "version": "3.0.0",
+  "version": "4.0.0",
   "private": true,
   "type": "module",
   "scripts": {
-    "data": "./.venv/bin/python -B prepare.py",
+    "data": "./.venv/bin/python -B integrate.py",
     "dev": "vite --host 127.0.0.1",
     "build": "tsc --noEmit && vite build",
-    "start": "AIR_PORT=${AIR_PORT:-8175} ./.venv/bin/python -B server.py",
-    "test": "node test.mjs"
+    "start": "AIR_PORT=${AIR_PORT:-8176} ./.venv/bin/python -B server.py",
+    "test": "node test.mjs",
+    "compare": "export TEST_COMPARE=1 AIR_OLLAMA_PORT=${AIR_OLLAMA_PORT:-18174}; TEST_NOTICES=0 node test.mjs && TEST_NOTICES=1 AIR_OLLAMA_MODEL=qwen2.5:7b-instruct node test.mjs && TEST_NOTICES=1 AIR_OLLAMA_MODEL=qwen3.6:35b-ctx16k node test.mjs"
   },
   "dependencies": {
     "lucide-react": "^0.562.0",

@@ -54,7 +54,7 @@ function Finder({ s, data, select }: { s: Survey; data: Data; select: Navigate }
       label: f.name,
       meta: f.dong + ' · ' + f.type,
       page: 'facilities' as const,
-      params: { dong: f.dong, search: f.name },
+      params: { dong: f.dong, search: f.name, facilityId: f.id },
     })),
     ...s.devices.map((d) => ({
       label: d.id,
@@ -227,11 +227,11 @@ export function Navigation({
       className="brand"
       aria-label="유성에어 홈"
       onClick={() => setMenu(false)}
-      href={'#dashboard?round=' + (index + 1)}
+      href={'#dashboard?round=' + encodeURIComponent(data.surveys[index].uid)}
     >
       <img src="/air.svg" alt="" />
       <span>유성에어</span>
-      <span className="version">v3</span>
+      <span className="version">v4</span>
     </a>
   )
   const title = collapsed ? '사이드바 펼치기' : '사이드바 접기'
@@ -300,7 +300,7 @@ export function Navigation({
                   </div>
                 )}
                 <a
-                  href={'#' + p + '?round=' + (index + 1)}
+                  href={'#' + p + '?round=' + encodeURIComponent(data.surveys[index].uid)}
                   onClick={() => setMenu(false)}
                   title={nav[i]}
                   aria-label={nav[i]}
@@ -345,7 +345,7 @@ export function Navigation({
               key={p}
               aria-label={nav[i]}
               aria-current={page === p ? 'page' : undefined}
-              href={'#' + p + '?round=' + (index + 1)}
+              href={'#' + p + '?round=' + encodeURIComponent(data.surveys[index].uid)}
             >
               <Icon />
               {['대시보드', '측정기', '시설 안내', '통보문', '조치 이력'][i]}

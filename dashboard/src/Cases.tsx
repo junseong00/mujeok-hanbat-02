@@ -19,6 +19,12 @@ import { useRows } from './motion'
 import { Segments, Select, SearchBox, Modal, Badge, Empty } from './ui'
 import {
   api,
+  identity,
+  kmText,
+  labels,
+  exportFacilities,
+  type Step,
+  type Period,
   type Device,
   type RecordItem,
   formatFlag,
@@ -34,6 +40,8 @@ type Draft = {
   method: '기본 양식' | 'AI 초안'
   checks: Check[]
   message: string
+  attempts: number
+  receipt: string
   model: string
 }
 function useRecords(includeTrash = false) {
@@ -48,13 +56,20 @@ function useRecords(includeTrash = false) {
   }, [includeTrash])
   return { items, error, loading, load }
 }
-export function Notices({ data, index, s, prev, q, go }: Props) {
+export function Notices({ data, s, prev, q, go }: Props) {
   const firstDong = s.districts.find((d) => q.get('dong') === d.dong)?.dong ?? s.districts[0].dong
   const pick = (name: string) => s.devices.filter((d) => d.dong === name && d.flags.length).map((d) => d.id)
+  const canWrite = ['admin', 'author'].includes(data.actor.role)
   const [dong, setDong] = useState(firstDong)
-  const [ids, setIds] = useState(q.get('id') ? [q.get('id')!] : pick(dong))
+  const [ids, setIds] = useState(
+    q.get('id') ? [q.get('id')!] : q.get('facilityId') || q.get('facility') ? [] : pick(dong),
+  )
   const [kind, setKind] = useState(kinds[q.get('facility') ? 1 : 0])
-  const [facility, setFacility] = useState(q.get('facility') || '동 전체')
+  const [facility, setFacility] = useState(
+    q.get('facilityId') ||
+      data.facilities.find((f) => f.name === q.get('facility') && f.dong === firstDong)?.id ||
+      '',
+  )
   const [memo, note] = useState('')
   const [doc, edit] = useState('')
   const [reviewed, review] = useState(false)
@@ -81,7 +96,7 @@ export function Notices({ data, index, s, prev, q, go }: Props) {
     [],
   )
   const { items } = useRecords()
-  const records = items.filter((v) => v.dong === dong && v.round === index + 1)
+  const records = items.filter((v) => v.dong === dong && v.uid === s.uid)
   useEffect(() => {
     api<{ available: boolean; name?: string }>('model')
       .then(setModel)
@@ -89,14 +104,17 @@ export function Notices({ data, index, s, prev, q, go }: Props) {
   }, [])
   const devices = s.devices.filter((v) => v.dong === dong)
   const facilities = data.facilities.filter((f) => f.dong === dong)
-  const target = facilities.find((f) => f.name === facility)
-  const station = target && nearestAvailable(target, s, data.stations)
+  const target = facilities.find((f) => f.id === facility)
+  const label = (f: (typeof facilities)[number]) =>
+    facilities.filter((t) => t.name === f.name).length === 1 ? f.name : f.name + ' · ' + f.id
+  const station = target && nearestAvailable(target, s)
   const chosen = devices.filter((v) => ids.includes(v.id))
   const suspect = chosen.filter((v) => v.flags.length)
   const area = s.districts.find((v) => v.dong === dong)!
   const kindIdx = kinds.indexOf(kind)
   const base = {
-    round: index + 1,
+    ...identity(s),
+    facilityId: kindIdx === 1 ? target?.id : undefined,
     dong,
     ids: chosen.map((v) => v.id),
     kind,
@@ -104,7 +122,7 @@ export function Notices({ data, index, s, prev, q, go }: Props) {
     facility: kindIdx === 1 ? (target?.name ?? '') : '',
   }
   const valid = !checking && checks.length > 0 && checks.every((c) => c.ok)
-  const ready = !!chosen.length || (kindIdx === 1 && !!target)
+  const ready = !chosen.some((v) => v.pending) && (!!chosen.length || (kindIdx === 1 && !!target))
   function reset() {
     cancelCheck()
     setChecking(false)
@@ -158,9 +176,13 @@ export function Notices({ data, index, s, prev, q, go }: Props) {
     try {
       const result = await api<Draft>('draft', { ...base, ai }, controller.signal)
       if (!controller.signal.aborted) showDraft(result)
-    } catch {
+    } catch (e) {
       if (!controller.signal.aborted)
-        report('초안을 불러오지 못했습니다. 서버 연결과 선택한 점검 대상을 확인하세요.')
+        report(
+          e instanceof Error && e.message.includes('표본 부족')
+            ? e.message
+            : '초안을 불러오지 못했습니다. 서버 연결과 선택한 점검 대상을 확인하세요.',
+        )
     } finally {
       if (request.current === controller) {
         request.current = undefined
@@ -177,8 +199,9 @@ export function Notices({ data, index, s, prev, q, go }: Props) {
         document: withDoc ? doc : '',
         method: withDoc ? method : '직접 기록',
         reviewed,
+        draft: withDoc ? draft : undefined,
       })
-      go('history', { saved: String(result.id), dong, round: String(index + 1) })
+      go('history', { saved: String(result.id), dong, round: s.uid })
     } catch {
       report('이력을 저장하지 못했습니다. 서버 연결과 입력 내용을 확인한 뒤 다시 시도하세요.')
     } finally {
@@ -194,7 +217,8 @@ export function Notices({ data, index, s, prev, q, go }: Props) {
             이력 {records.length}건
           </button>
         </div>
-        <fieldset disabled={!!busy}>
+        {!canWrite && <p>통보문과 메모는 작성자 또는 관리자가 저장할 수 있습니다.</p>}
+        <fieldset disabled={!!busy || !canWrite}>
           <div className="field-grid">
             <div>
               <h3>행정동</h3>
@@ -205,7 +229,7 @@ export function Notices({ data, index, s, prev, q, go }: Props) {
                 onChange={(v) => {
                   setDong(v)
                   setIds(pick(v))
-                  setFacility('동 전체')
+                  setFacility('')
                   note('')
                   reset()
                 }}
@@ -219,6 +243,7 @@ export function Notices({ data, index, s, prev, q, go }: Props) {
                 value={kind}
                 onChange={(v) => {
                   setKind(v)
+                  if (v !== kinds[1]) setFacility('')
                   reset()
                 }}
               />
@@ -229,17 +254,21 @@ export function Notices({ data, index, s, prev, q, go }: Props) {
               <h3>안내 시설</h3>
               <Select
                 label="안내 시설"
-                value={facility}
-                options={['동 전체', ...new Set(facilities.map((f) => f.name))]}
+                value={target ? label(target) : '동 전체'}
+                options={['동 전체', ...facilities.map(label)]}
                 onChange={(v) => {
-                  setFacility(v)
+                  setFacility(facilities.find((f) => label(f) === v)?.id || '')
                   reset()
                 }}
               />
               {target && (
                 <p>
-                  최근접 {target.station} · {target.km.toFixed(2)} km ·{' '}
-                  {station ? station.name + ' ' + station.last[0] + ' 관측' : '기간 내 관측값 없음'}
+                  {target.id} · {target.address} · {target.allocation}
+                  <br />
+                  최근접 {target.station} · {kmText(target.km)} km ·{' '}
+                  {station
+                    ? station.name + ' ' + station.last[0] + ' 관측 ' + station.last[1] + ' µg/m³'
+                    : '기간 내 관측값 없음'}
                 </p>
               )}
             </>
@@ -273,7 +302,12 @@ export function Notices({ data, index, s, prev, q, go }: Props) {
                   <span className="mono">{d.id}</span>
                 </label>
                 <div className="tags right">
-                  {(d.flags.length ? d.flags : ['실효']).map((f) => (
+                  {d.hold && !d.pending && (
+                    <span className="muted" title={d.hold}>
+                      0 고착 보류
+                    </span>
+                  )}
+                  {labels(d).map((f) => (
                     <Badge key={f}>{formatFlag(f)}</Badge>
                   ))}
                 </div>
@@ -288,7 +322,11 @@ export function Notices({ data, index, s, prev, q, go }: Props) {
               </div>
             ))}
           </div>
-          {!ready && <p>기기를 선택하거나 안내할 시설을 지정하세요.</p>}
+          {chosen.some((v) => v.pending) ? (
+            <p>유효 구간이 없는 측정기는 통보문에서 제외하세요.</p>
+          ) : (
+            !ready && <p>기기를 선택하거나 안내할 시설을 지정하세요.</p>
+          )}
           <h3>담당자 메모</h3>
           <textarea
             aria-label="담당자 메모"
@@ -357,7 +395,12 @@ export function Notices({ data, index, s, prev, q, go }: Props) {
         ) : draft ? (
           <>
             {draft.message && (
-              <div role="status" className={'message ' + (method === '기본 양식' ? 'warn' : '')}>
+              <div
+                role="status"
+                className={
+                  'message ' + (method === '기본 양식' || draft.message.includes('메모') ? 'warn' : '')
+                }
+              >
                 {draft.message}
               </div>
             )}
@@ -375,6 +418,15 @@ export function Notices({ data, index, s, prev, q, go }: Props) {
                 <span className="muted" aria-live="polite">
                   확인 중…
                 </span>
+              )}
+              {target && kindIdx === 1 && (
+                <button
+                  className="text-btn"
+                  onClick={() => exportFacilities(s, [{ ...target, alt: station }])}
+                >
+                  <Download size={15} />
+                  시설 안내표
+                </button>
               )}
               <button
                 className="text-btn"
@@ -484,15 +536,61 @@ export function Records({ data, s, q, go }: Props) {
     }
   }
   const [filter, setFilter] = useState(q.get('dong') || '전체 행정동')
-  const [round, choose] = useState(q.get('dong') ? q.get('round') + '차 점검' : '전체 기간')
+  const surveyLabel = (i: RecordItem) => {
+    const current = data.surveys.find((x) => x.uid === i.uid)
+    return current ? current.round + '차 점검' : (i.uid ?? i.round + '차 점검')
+  }
+  const [round, choose] = useState(q.get('dong') ? s.round + '차 점검' : '전체 기간')
+  const admin = data.actor.role === 'admin'
+  const [backup, setBackup] = useState('')
+  const [note, setNote] = useState('')
+  const transitions: Record<string, [string, string]> = {
+    요청: ['접수', 'reviewer'],
+    접수: ['처리 중', 'operator'],
+    '처리 중': ['완료', 'operator'],
+  }
+  async function advance(record: RecordItem, state: string) {
+    if (saving || !note.trim()) return
+    save(true)
+    warn('')
+    try {
+      const entry = await api<Step>('actions/step', { id: record.id, state, note })
+      const updated = { ...record, state: entry.state, events: [...record.events, entry] }
+      load((all) => all.map((r) => (r.id === updated.id ? updated : r)))
+      open(updated)
+      setNote('')
+    } catch {
+      warn('단계와 처리 권한을 확인하세요. 다른 사용자가 변경했다면 다시 불러오세요.')
+    } finally {
+      save(false)
+    }
+  }
+  async function makeBackup() {
+    save(true)
+    setBackup('')
+    warn('')
+    try {
+      const result = await api<{ name: string; count: number }>('backup', {})
+      setBackup(result.count + '건 백업 무결성 확인 · ' + result.name)
+    } catch {
+      warn('이력 백업에 실패했습니다. 저장 공간과 권한을 확인하세요.')
+    } finally {
+      save(false)
+    }
+  }
   const [term, search] = useState('')
   const [item, open] = useState<RecordItem>()
+  const next = item && transitions[item.state]
+  const originalSurvey = item && data.surveys.find((v) => v.uid === item.uid && v.revision === item.revision)
   const list = items.filter(
     (i) =>
       i.trashed === trash &&
       (filter === '전체 행정동' || i.dong === filter) &&
-      (round === '전체 기간' || round === i.round + '차 점검') &&
-      [i.kind, ...i.ids, i.memo, i.document].join(' ').toLowerCase().includes(term.trim().toLowerCase()),
+      (round === '전체 기간' || round === surveyLabel(i)) &&
+      [i.kind, i.state, ...i.ids, i.memo, i.document, ...i.events.map((e) => e.note)]
+        .join(' ')
+        .toLowerCase()
+        .includes(term.trim().toLowerCase()),
   )
   return (
     <>
@@ -526,7 +624,12 @@ export function Records({ data, s, q, go }: Props) {
           <span className="count">{list.length}건</span>
           <button
             className="btn primary right"
-            onClick={() => go('notice', filter === '전체 행정동' ? {} : { dong: filter })}
+            onClick={() =>
+              go('notice', {
+                round: data.surveys.find((v) => round === v.round + '차 점검')?.uid ?? s.uid,
+                ...(filter === '전체 행정동' ? {} : { dong: filter }),
+              })
+            }
           >
             조치 기록하기
           </button>
@@ -546,7 +649,10 @@ export function Records({ data, s, q, go }: Props) {
             label="점검 회차"
             value={round}
             onChange={choose}
-            options={['전체 기간', '1차 점검', '2차 점검']}
+            options={[
+              '전체 기간',
+              ...new Set([...data.surveys.map((v) => v.round + '차 점검'), ...items.map(surveyLabel)]),
+            ]}
           />
           <Select
             label="행정동"
@@ -567,6 +673,7 @@ export function Records({ data, s, q, go }: Props) {
                   <th>조치 유형</th>
                   <th>기기</th>
                   <th>기록 구분</th>
+                  <th>처리 상태</th>
                   <th>상세</th>
                 </tr>
               </thead>
@@ -577,19 +684,21 @@ export function Records({ data, s, q, go }: Props) {
                     data-row={i.id}
                     onClick={() => {
                       warn('')
+                      setNote('')
                       open(i)
                     }}
                   >
                     <td>{i.created}</td>
-                    <td>{i.round}차</td>
+                    <td>{surveyLabel(i)}</td>
                     <td>
                       <strong>{i.dong}</strong>
                     </td>
                     <td>{i.kind}</td>
                     <td>{i.ids.length}대</td>
                     <td>{i.document ? '통보문 확정' : '담당자 메모'}</td>
+                    <td>{i.state}</td>
                     <td>
-                      {trash && (
+                      {trash && admin && (
                         <button
                           className="text-btn"
                           aria-label={i.dong + ' 이력 복원'}
@@ -626,12 +735,52 @@ export function Records({ data, s, q, go }: Props) {
           </Empty>
         )}
       </section>
+      <div className="workflow-tools">
+        <span>
+          {data.actor.name} ·{' '}
+          {data.actor.local
+            ? '로컬 단독 모드'
+            : { admin: '관리자', author: '작성자', reviewer: '검토자', operator: '처리자', viewer: '열람자' }[
+                data.actor.role
+              ]}
+        </span>
+        {admin && (
+          <button className="text-btn" disabled={saving} onClick={makeBackup}>
+            이력 백업
+          </button>
+        )}
+        {backup && <span role="status">{backup}</span>}
+      </div>
       {item && (
         <Modal title={item.dong + ' · ' + item.kind} close={() => open(undefined)}>
           <p>
-            {item.created} 저장 · {item.round}차 점검 · {item.method}
-            {item.model && ' · ' + item.model}
+            {item.created} 저장 · {item.uid ?? item.round + '차 점검'} · {item.method}
+            {item.model &&
+              ' · ' +
+                item.model +
+                ' 시도 ' +
+                item.attempts +
+                '회' +
+                (item.method === '기본 양식' ? ' · 기본 양식 전환' : '')}
+            {item.rule && (
+              <>
+                <br />
+                {item.start} ~ {item.end} · {item.rule}
+              </>
+            )}
+            {item.edited && ' · 초안 수정됨'}
           </p>
+          {item.revision && (
+            <details>
+              <summary>근거 버전</summary>
+              <p className="signature">
+                원본 회차 {item.inputRevision}
+                <br />
+                분석 {item.revision}
+              </p>
+            </details>
+          )}
+          {item.warning && <p className="message warn">{item.warning}</p>}
           {item.facility && <p>안내 시설　{item.facility}</p>}
           {item.memo && (
             <>
@@ -640,57 +789,118 @@ export function Records({ data, s, q, go }: Props) {
             </>
           )}
           {item.document ? <pre>{item.document}</pre> : <p className="memo">{item.ids.join(', ')}</p>}
+          {item.edited && (
+            <details>
+              <summary>수정 전 초안</summary>
+              <pre>{item.original}</pre>
+            </details>
+          )}
+          <h3>조치 경과 · {item.state}</h3>
+          <ol className="timeline">
+            {item.events.map((e, j) => (
+              <li key={j}>
+                <b>{e.state}</b> {e.by} · {e.at}
+                {e.note && <p>{e.note}</p>}
+              </li>
+            ))}
+          </ol>
+          {!trash && next && (admin || data.actor.role === next[1]) && (
+            <div className="step-form">
+              <textarea
+                aria-label="검토·조치 내용"
+                rows={2}
+                maxLength={1000}
+                value={note}
+                disabled={saving}
+                onChange={(e) => setNote(e.target.value)}
+                placeholder="처리 근거와 확인한 내용을 입력하세요."
+              />
+              <button
+                className="btn primary"
+                disabled={!note.trim() || saving}
+                onClick={() => advance(item, next[0])}
+              >
+                {next[0]} 기록
+              </button>
+            </div>
+          )}
+          <p>처리 완료는 업무 단계입니다. 현장 복구 확인은 별도 증빙이 필요합니다.</p>
           {issue && (
             <div className="message warn" role="alert">
               {issue}
             </div>
           )}
           <div className="actions">
-            <button
-              className={'btn record-move' + (trash ? '' : ' to-trash')}
-              disabled={saving}
-              onClick={() => move(item, !trash)}
-            >
-              {trash ? (
-                <>
-                  <ArchiveRestore />
-                  이력 복원
-                </>
-              ) : (
-                <>
-                  <Trash2 />
-                  이력 삭제
-                </>
-              )}
-            </button>
+            {admin && (
+              <button
+                className={'btn record-move' + (trash ? '' : ' to-trash')}
+                disabled={saving}
+                onClick={() => move(item, !trash)}
+              >
+                {trash ? (
+                  <>
+                    <ArchiveRestore />
+                    이력 복원
+                  </>
+                ) : (
+                  <>
+                    <Trash2 />
+                    이력 삭제
+                  </>
+                )}
+              </button>
+            )}
             {item.document && (
               <button className="btn" onClick={() => download(item.dong + '_통보문.txt', item.document)}>
                 <Download />
                 통보문
               </button>
             )}
-            {!!item.ids.length && (
-              <button
-                className="btn"
-                onClick={() => {
-                  const v = data.surveys[item.round - 1]
-                  exportDevices(
-                    v,
-                    v.devices.filter((d) => item.ids.includes(d.id)),
-                    data.surveys[item.round - 2],
-                  )
-                }}
-              >
+            {!!item.evidence?.length && (
+              <button className="btn" onClick={() => exportDevices(item as Period, item.evidence!)}>
                 <Download />
                 점검표
               </button>
             )}
-            <button
-              className="btn primary"
-              onClick={() => go('devices', { round: String(item.round), dong: item.dong })}
-            >
-              기기 근거 보기
-            </button>
+            {item.facilityEvidence && (
+              <button
+                className="btn"
+                onClick={() => {
+                  const f = item.facilityEvidence!
+                  exportFacilities(item as Period, [
+                    { ...f, alt: f.last ? { name: f.available, km: f.kmObserved, last: f.last } : undefined },
+                  ])
+                }}
+              >
+                <Download />
+                시설 안내표
+              </button>
+            )}
+            {originalSurvey && !!item.ids.length && (
+              <button
+                className="btn primary"
+                onClick={() =>
+                  go('devices', { round: originalSurvey.uid, dong: item.dong, ids: item.ids.join(',') })
+                }
+              >
+                기기 근거 보기
+              </button>
+            )}
+            {originalSurvey && item.facilityEvidence && (
+              <button
+                className="btn primary"
+                onClick={() =>
+                  go('facilities', {
+                    round: originalSurvey.uid,
+                    dong: item.dong,
+                    facilityId: item.facilityEvidence!.id,
+                  })
+                }
+              >
+                시설 근거 보기
+              </button>
+            )}
+            {!originalSurvey && <p>당시 회차 버전을 불러올 수 없어 저장 당시 기록만 표시합니다.</p>}
           </div>
         </Modal>
       )}

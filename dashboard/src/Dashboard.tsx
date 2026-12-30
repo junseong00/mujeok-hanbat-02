@@ -31,12 +31,13 @@ import { Badge, Empty, Meter, Modal, Select } from './ui'
 import { Count, trackLight, useRows } from './motion'
 import { Priority } from './Priority'
 import { Artwork } from './Artwork'
+import { Insights } from './Insights'
 import { AirMap } from './Map'
 
 function totals(s: Survey) {
   const n = s.devices.length
   const bad = s.devices.filter((d) => d.flags.length).length
-  return [n, n - bad, bad, s.districts.filter(risk).length]
+  return [n, n - bad - s.devices.filter((v) => v.pending).length, bad, s.districts.filter(risk).length]
 }
 const titles = ['등록 측정기', '실효 측정기', '이상 의심 측정기', '점검 필요 지역']
 const metricFilters = ['전체 판정', '실효', '이상 의심', '전체 판정']
@@ -57,7 +58,7 @@ function Stats({
   const [detail, show] = useState({ active: 0, expanded: false })
   const buttons = useRef<HTMLDivElement>(null)
   const { active, expanded } = detail
-  const count = (d: District) => [d.reg, d.eff, d.reg - d.eff, d.eff][active]
+  const count = (d: District) => [d.reg, d.eff, d.reg - d.eff - d.pending, d.eff][active]
   const areas = s.districts
     .filter((d) => active !== 3 || risk(d))
     .sort((a, b) => (active === 3 ? a.eff - b.eff : count(b) - count(a)))
@@ -249,15 +250,24 @@ function Types({ s, go, guide }: { s: Survey; go: Navigate; guide: () => void })
     </section>
   )
 }
-type Props = { s: Survey; prev?: Survey; map: MapData; go: Navigate; guide: () => void }
-export function Dashboard({ s, prev, map, go, guide }: Props) {
+type Props = {
+  data: import('./domain').Data
+  s: Survey
+  prev?: Survey
+  map: MapData
+  go: Navigate
+  guide: () => void
+}
+export function Dashboard({ s, prev, map, go, guide, data }: Props) {
   const [detail, open] = useState<District>()
   const [hover, setHover] = useState('')
   const [filter, setFilter] = useState('전체 행정동')
   const [sort, setSort] = useState('실효 대수순')
   const low = s.districts.filter(risk)
   const rows = useRows()
-  const list = (filter === '점검 필요' ? low : s.districts)
+  const list = (
+    filter === '점검 필요' ? low : filter === '추가 검토' ? s.districts.filter((r) => r.extra) : s.districts
+  )
     .slice()
     .sort((a, b) =>
       sort === '실효 대수순'
@@ -283,6 +293,12 @@ export function Dashboard({ s, prev, map, go, guide }: Props) {
         '점검 필요',
         '이전 대비',
         '출처',
+        '회차 ID',
+        '판정 규칙',
+        '추가 검토 근거',
+        '전체 판정 보류(대)',
+        '근거 버전',
+        '원본 회차 버전',
       ],
       ...list.map((d) => [
         s.start,
@@ -290,13 +306,19 @@ export function Dashboard({ s, prev, map, go, guide }: Props) {
         d.dong,
         d.reg,
         d.eff,
-        pct(d.eff, d.reg),
+        d.priority === null ? '—' : pct(d.eff, d.reg),
         ...flags.map((f) => byFlag(d, f)),
         d.school,
         d.welfare,
-        risk(d) ? '예' : '아니요',
+        d.priority === null ? '보류' : risk(d) ? '예' : '아니요',
         districtChange(d, prev),
         '대전 스마트시티 데이터허브 · 유성구 · 한국교육시설안전원',
+        s.uid,
+        s.rule,
+        d.extra ?? '',
+        d.pending,
+        s.revision,
+        s.inputRevision,
       ]),
     ])
   }
@@ -327,6 +349,7 @@ export function Dashboard({ s, prev, map, go, guide }: Props) {
           open={open}
         />
       </div>
+      <Insights s={s} go={go} admin={data.actor.role === 'admin'} />
       <section className="card table-card" id="diagnosis">
         <div className="card-title">
           <h2>행정동별 진단표</h2>
@@ -336,7 +359,7 @@ export function Dashboard({ s, prev, map, go, guide }: Props) {
               label="점검 여부"
               value={filter}
               onChange={setFilter}
-              options={['전체 행정동', '점검 필요']}
+              options={['전체 행정동', '점검 필요', '추가 검토']}
             />
             <Select
               label="행정동 정렬"
@@ -382,16 +405,20 @@ export function Dashboard({ s, prev, map, go, guide }: Props) {
                     <strong>{d.dong}</strong>
                   </td>
                   <td>
-                    {risk(d) ? (
+                    {d.priority === null ? (
+                      <span className="muted">보류</span>
+                    ) : risk(d) ? (
                       <Badge>{districtChange(d, prev)}</Badge>
                     ) : (
-                      <span className="muted">{districtChange(d, prev) === '해제' ? '해제' : '일반'}</span>
+                      <span className="muted">
+                        {d.extra ? '추가 검토' : districtChange(d, prev) === '해제' ? '해제' : '일반'}
+                      </span>
                     )}
                   </td>
                   <td>
                     <Meter n={d.eff} total={d.reg} />
                   </td>
-                  <td>{pct(d.eff, d.reg)}</td>
+                  <td>{d.priority === null ? '—' : pct(d.eff, d.reg)}</td>
                   {['무보고', '저보고', '간헐', '0 고착', '이상값'].map((f) => (
                     <td key={f}>{byFlag(d, f) || '–'}</td>
                   ))}
@@ -411,7 +438,15 @@ export function Dashboard({ s, prev, map, go, guide }: Props) {
       {detail && (
         <Modal title={detail.dong + ' 측정망 진단'} close={() => open(undefined)}>
           <div className="row">
-            <Badge>{risk(detail) ? districtChange(detail, prev) : '일반'}</Badge>
+            <Badge>
+              {detail.priority === null
+                ? '보류'
+                : risk(detail)
+                  ? districtChange(detail, prev)
+                  : detail.extra
+                    ? '추가 검토'
+                    : '일반'}
+            </Badge>
             {s.start} ~ {s.end}
           </div>
           <div className="summary">
@@ -422,7 +457,7 @@ export function Dashboard({ s, prev, map, go, guide }: Props) {
               실효 <b>{detail.eff}대</b>
             </span>
             <span>
-              실효율 <b>{pct(detail.eff, detail.reg)}</b>
+              실효율 <b>{detail.priority === null ? '—' : pct(detail.eff, detail.reg)}</b>
             </span>
             {prev && (
               <span>
@@ -442,13 +477,22 @@ export function Dashboard({ s, prev, map, go, guide }: Props) {
           </div>
           <h3>권장 조치</h3>
           <p>
-            {detail.dong === '구즉동'
-              ? '실효 기기가 없고 일부 시설은 최근접 국가측정소에서 3km 넘게 떨어져 있습니다. 기기 상태 확인과 복구 요청을 우선 검토하세요.'
-              : detail.dong === '관평동'
-                ? '취약시설 10곳 중 9곳이 관평동 국가측정소에서 1.5km 이내에 있습니다. 해당 시각의 관측값을 확인한 후 대체 정보를 안내하세요.'
-                : risk(detail)
-                  ? '실효 기기가 1대 이하입니다. 기기별 이상 징후와 통신 상태를 확인하세요.'
+            {detail.priority === null
+              ? '유효한 판정 자료가 부족해 우선순위를 보류했습니다.'
+              : risk(detail)
+                ? '실효 기기가 1대 이하입니다. 기기별 이상 징후와 통신 상태를 확인하세요.'
+                : detail.extra
+                  ? '추가 검토 · ' + detail.extra
                   : '기기별 판정과 이전 점검 대비 변화를 확인하세요.'}
+          </p>
+          <p>
+            실효율 낮은 순 {detail.ranks.eff_pct ?? '—'}위 · 신규 이상 많은 순 {detail.ranks.new ?? '—'}위 ·
+            시설 많은 순 {detail.ranks.facilities ?? '—'}위
+          </p>
+          <p>
+            {Object.keys(s.hourly).length
+              ? '관측시각과 최근접 측정소를 확인한 뒤 시설에 안내하세요.'
+              : '이 기간의 국가측정소 관측 자료는 없습니다.'}
           </p>
           <p>
             초등학교 {detail.school}곳 · 복지시설 {detail.welfare}곳

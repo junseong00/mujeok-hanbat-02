@@ -193,6 +193,9 @@ export function Badge({ children }: { children: string }) {
         'badge ' +
         (
           {
+            '추가 검토': 'yellow',
+            보류: 'yellow',
+            '판정 보류': 'yellow',
             지속: 'orange',
             신규: 'red',
             해제: 'green',
@@ -222,7 +225,7 @@ export function Meter({ n, total }: { n: number; total: number }) {
   return (
     <span className={'meter ' + (n <= 1 ? 'low' : '')}>
       <i>
-        <b style={{ width: (n / total) * 100 + '%' }} />
+        <b style={{ width: (total ? n / total : 0) * 100 + '%' }} />
       </i>
       <span>
         <strong>{n}</strong> / {total}대

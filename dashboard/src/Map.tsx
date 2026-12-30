@@ -1,6 +1,16 @@
 import { memo, useEffect, useRef, useState } from 'react'
 import { LocateFixed, Maximize, Minimize, Minus, Plus } from 'lucide-react'
-import { risk, type District, type MapData } from './domain'
+import {
+  risk,
+  type District,
+  type MapData,
+  type Facility,
+  type Survey,
+  type Station,
+  type Navigate,
+  kmText,
+  nearestAvailable,
+} from './domain'
 import { Modal } from './ui'
 
 // Label anchors in the projected OSM tile coordinate system. Offset small districts for readability.
@@ -112,7 +122,8 @@ function MapViewport({
   setHover,
   rates,
   fullscreen,
-}: MapProps & { rates: boolean; fullscreen?: () => void }) {
+  layer,
+}: MapProps & { rates: boolean; fullscreen?: () => void; layer?: Layer }) {
   const [view, setView] = useState(initial)
   const [size, resize] = useState([640, 460])
   const ref = useRef<HTMLDivElement>(null)
@@ -123,7 +134,7 @@ function MapViewport({
     return () => observe.disconnect()
   }, [])
   const [w, h] = size
-  const unit = Math.min(h / 1245, w / 925)
+  const unit = layer ? Math.min(h / 1350, w / 1080) : Math.min(h / 1245, w / 925)
   const scale = unit * view.z
   function zoom(by: number) {
     const z = Math.max(1, Math.min(4, view.z * by))
@@ -174,13 +185,16 @@ function MapViewport({
           {ds.map((d) => (
             <path
               key={d.dong}
-              className={'area ' + (!rates && risk(d) ? 'alert ' : '') + (hover === d.dong ? 'focus' : '')}
+              className={
+                'area ' + (!layer && !rates && risk(d) ? 'alert ' : '') + (hover === d.dong ? 'focus' : '')
+              }
               d={map.areas[d.dong]}
               style={
                 rates
                   ? {
                       fill: 'var(--heat)',
-                      fillOpacity: hover === d.dong ? 1 : 0.1 + (0.79 * d.eff) / d.reg,
+                      fillOpacity:
+                        hover === d.dong ? 1 : d.priority === null ? 0 : 0.1 + (0.79 * d.eff) / d.reg,
                     }
                   : undefined
               }
@@ -198,59 +212,93 @@ function MapViewport({
             strokeWidth="1.5"
             pointerEvents="none"
           />
-          <g fill="#365993" pointerEvents="none">
-            <path d="M58 222L75 230H145" fill="none" stroke="#365993" vectorEffect="non-scaling-stroke" />
-            <circle cx="58" cy="222" r={2 / scale} />
-          </g>
+          {!layer && (
+            <g fill="#365993" pointerEvents="none">
+              <path d="M58 222L75 230H145" fill="none" stroke="#365993" vectorEffect="non-scaling-stroke" />
+              <circle cx="58" cy="222" r={2 / scale} />
+            </g>
+          )}
         </g>
       </svg>
-      {regionLabels
-        .filter(([, x, y]) => {
-          const pt = at(x, y)
-          return pt.left > 42 && pt.left < w - 42 && pt.top > 16 && pt.top < h - 20
-        })
-        .map(([label, x, y, large]) => (
-          <span className={'place ' + (large ? 'large' : '')} key={label} style={at(x, y)}>
-            {label}
-          </span>
-        ))}
-      {ds.map((d) => {
-        const [x, y] = anchors[d.dong]
-        const percent = Math.round((100 * d.eff) / d.reg) + '%'
-        const label =
-          d.dong + (rates ? ' 실효율 ' + percent : '') + ' 실효 ' + d.eff + '대 / 등록 ' + d.reg + '대'
-        return (
-          <button
-            key={d.dong}
-            style={at(x, y)}
-            aria-label={label}
-            className={
-              'map-label ' + (!rates && risk(d) ? 'alert ' : '') + (hover === d.dong ? 'focus' : '')
-            }
-            onClick={() => open(d)}
-            onMouseEnter={() => setHover(d.dong)}
-            onMouseLeave={() => setHover('')}
-            onFocus={() => setHover(d.dong)}
-            onBlur={() => setHover('')}
-          >
-            {rates ? (
-              percent
-            ) : (
-              <>
-                {risk(d) && <i />}
-                {d.dong}
-              </>
-            )}
-            {hover === d.dong && (
-              <span className="map-tip">
-                {rates && d.dong + ' · '}실효 {d.eff} / {d.reg}대
-              </span>
-            )}
-          </button>
-        )
-      })}
+      {!layer &&
+        regionLabels
+          .filter(([, x, y]) => {
+            const pt = at(x, y)
+            return pt.left > 42 && pt.left < w - 42 && pt.top > 16 && pt.top < h - 20
+          })
+          .map(([label, x, y, large]) => (
+            <span className={'place ' + (large ? 'large' : '')} key={label} style={at(x, y)}>
+              {label}
+            </span>
+          ))}
+      {!layer &&
+        ds.map((d) => {
+          const [x, y] = anchors[d.dong]
+          const percent = d.priority === null ? '보류' : Math.round((100 * d.eff) / d.reg) + '%'
+          const label =
+            d.dong + (rates ? ' 실효율 ' + percent : '') + ' 실효 ' + d.eff + '대 / 등록 ' + d.reg + '대'
+          return (
+            <button
+              key={d.dong}
+              style={at(x, y)}
+              aria-label={label}
+              className={
+                'map-label ' + (!rates && risk(d) ? 'alert ' : '') + (hover === d.dong ? 'focus' : '')
+              }
+              onClick={() => open(d)}
+              onMouseEnter={() => setHover(d.dong)}
+              onMouseLeave={() => setHover('')}
+              onFocus={() => setHover(d.dong)}
+              onBlur={() => setHover('')}
+            >
+              {rates ? (
+                percent
+              ) : (
+                <>
+                  {risk(d) && <i />}
+                  {d.dong}
+                </>
+              )}
+              {hover === d.dong && (
+                <span className="map-tip">
+                  {rates && d.dong + ' · '}실효 {d.eff} / {d.reg}대
+                </span>
+              )}
+            </button>
+          )
+        })}
+      {layer &&
+        layer.points.map((point) => {
+          const [x, y] = project(map, point)
+          return (
+            <button
+              key={point.id}
+              title={point.label}
+              aria-label={point.label}
+              className={'map-pin ' + point.type}
+              style={at(x, y)}
+              aria-pressed={layer.active === point.id}
+              onClick={() => layer.choose(point.id)}
+            />
+          )
+        })}
       <div className="legend">
-        {rates ? (
+        {layer ? (
+          <>
+            <span>
+              <i />
+              학교
+            </span>
+            <span>
+              <i />
+              복지
+            </span>
+            <span>
+              <i />
+              측정소
+            </span>
+          </>
+        ) : rates ? (
           <>
             <span>0%</span>
             <div className="gradient" />
@@ -308,6 +356,122 @@ function MapViewport({
           SGIS / vuski
         </a>
       </div>
+    </div>
+  )
+}
+
+type Pin = { id: string; label: string; type: string; lon: number; lat: number }
+type Layer = { points: Pin[]; active: string; choose: (key: string) => void }
+
+function project(map: MapData, p: Pin) {
+  const n = 2 ** map.zoom
+  return [
+    (n * (p.lon / 360 + 0.5) - map.cx) * map.scale,
+    ((n * (1 - Math.asinh(Math.tan((p.lat * Math.PI) / 180)) / Math.PI)) / 2 - map.cy) * map.scale,
+  ]
+}
+
+export function FacilityMap({
+  map,
+  s,
+  facilities,
+  stations,
+  go,
+}: {
+  map: MapData
+  s: Survey
+  facilities: Facility[]
+  stations: Station[]
+  go: Navigate
+}) {
+  const [visible, show] = useState(false)
+  const [key, choose] = useState('')
+  const points: Pin[] = [
+    ...facilities.map((f) => ({
+      ...f,
+      label: f.name + ' · ' + f.id,
+      type: f.type === '초등학교' ? 'school' : 'welfare',
+    })),
+    ...stations.map((p) => ({ ...p, id: p.name, label: p.name + ' 국가측정소', type: 'station' })),
+  ]
+  const active = points.some((p) => p.id === key) ? key : points[0]?.id
+  const selected = facilities.find((f) => f.id === active)
+  const observed = selected ? nearestAvailable(selected, s) : undefined
+  const reading = s.hourly[active]?.at(-1)
+  return (
+    <div className="facility-map">
+      <button className="text-btn" aria-expanded={visible} onClick={() => show(!visible)}>
+        {visible ? <Minus size={16} /> : <Plus size={16} />}시설·국가측정소 지도 {visible ? '접기' : '열기'}
+      </button>
+      <span>좌표 기준 · 행정동과 운영 상태는 현장 확인 필요</span>
+      {visible && (
+        <div className="facility-grid">
+          <MapViewport
+            map={map}
+            ds={s.districts}
+            rates={false}
+            open={() => {}}
+            hover=""
+            setHover={() => {}}
+            layer={{ points, active, choose }}
+          />
+          <div className="pin-detail">
+            <h3>
+              시설 {facilities.length}곳 · 측정소 {stations.length}곳
+            </h3>
+            <select value={active} aria-label="지도 지점 선택" onChange={(e) => choose(e.target.value)}>
+              {points.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.label}
+                </option>
+              ))}
+            </select>
+            {selected ? (
+              <>
+                <strong>{selected.name}</strong>
+                <p>{selected.address}</p>
+                <p>
+                  기존 {selected.originalDong} → 좌표 {selected.dong} · {selected.match}
+                  <br />
+                  {selected.allocation} · 기준 {selected.asOf}
+                </p>
+                <p>
+                  최근접 {selected.station} · {kmText(selected.km)} km
+                </p>
+                <p>
+                  {observed
+                    ? observed.name +
+                      ' · ' +
+                      observed.km.toFixed(2) +
+                      ' km · ' +
+                      observed.last[0] +
+                      ' · PM2.5 ' +
+                      observed.last[1] +
+                      ' µg/m³'
+                    : '해당 기간 국가측정소 자료 없음'}
+                </p>
+                <button
+                  disabled={selected.match === '미배정'}
+                  className="btn"
+                  onClick={() =>
+                    go('notice', { dong: selected.dong, facility: selected.name, facilityId: selected.id })
+                  }
+                >
+                  이 시설 안내 작성
+                </button>
+              </>
+            ) : (
+              <>
+                <strong>{active} 국가측정소</strong>
+                <p>
+                  {reading ? reading[0] + ' · PM2.5 ' + reading[1] + ' µg/m³' : '해당 기간 관측 자료 없음'}
+                </p>
+              </>
+            )}
+            <small>겹치는 지점과 지도 범위 밖의 측정소는 목록에서 선택하세요. 거리는 직선거리입니다.</small>
+          </div>
+        </div>
+      )}
     </div>
   )
 }
