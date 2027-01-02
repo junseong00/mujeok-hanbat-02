@@ -240,7 +240,8 @@ function App({ data, map }: { data: Data; map: MapData }) {
               <a href="https://github.com/vuski/admdongkor" target="_blank" rel="noreferrer">
                 vuski/admdongkor
               </a>{' '}
-              2026.07.01판 단순화. 배경은 OpenFreeMap · OpenMapTiles · OpenStreetMap 기여자 (ODbL).
+              2026.07.01판 단순화. 기본 배경은 OpenFreeMap · OpenMapTiles · OpenStreetMap 기여자 (ODbL),
+              위성·상세 배경은 Esri · Maxar, Earthstar Geographics · HERE, Garmin, OpenStreetMap.
             </li>
             <li>
               무적한밭2호기 수행계획서 · 길기훈·노도원 경진대회 발표자료 ·{' '}

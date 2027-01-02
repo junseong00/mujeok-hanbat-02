@@ -1,5 +1,5 @@
-import { memo, useEffect, useRef, useState } from 'react'
-import { LocateFixed, Maximize, Minimize, Minus, Plus } from 'lucide-react'
+import { memo, useEffect, useMemo, useRef, useState } from 'react'
+import { Layers, LocateFixed, Maximize, Minimize, Minus, Plus, Satellite, Map as MapIcon } from 'lucide-react'
 import {
   risk,
   type District,
@@ -43,6 +43,10 @@ const regionLabels: [string, number, number, boolean][] = [
   ['금남면', -325, -244, false],
   ['신탄진동', 530, -326, false],
 ]
+
+type MapMode = 'status' | 'rate' | 'delta'
+type Basemap = 'vector' | 'satellite' | 'street'
+
 const Background = memo(function Background({ map }: { map: MapData }) {
   const b = map.base
   return (
@@ -61,25 +65,113 @@ const Background = memo(function Background({ map }: { map: MapData }) {
     </g>
   )
 })
+
+function TileBackdrop({
+  map,
+  basemap,
+  w,
+  h,
+  view,
+  scale,
+}: {
+  map: MapData
+  basemap: Basemap
+  w: number
+  h: number
+  view: { x: number; y: number; z: number }
+  scale: number
+}) {
+  const [failed, setFailed] = useState<Record<string, boolean>>({})
+  const tiles = useMemo(() => {
+    if (basemap === 'vector' || !w || !h || !scale) return []
+    const pxPerBaseTile = map.scale * scale
+    let tz = Math.max(11, Math.min(15, Math.round(map.zoom + Math.log2(Math.max(1, pxPerBaseTile / 256)) + 0.35)))
+    const xMin = (-w / 2 - view.x) / scale
+    const xMax = (w / 2 - view.x) / scale
+    const yMin = (-h / 2 - view.y) / scale
+    const yMax = (h / 2 - view.y) / scale
+    const bounds = (z: number) => {
+      const factor = 2 ** (z - map.zoom)
+      const maxIndex = 2 ** z - 1
+      const tx0 = Math.max(0, Math.floor((map.cx + xMin / map.scale) * factor))
+      const tx1 = Math.min(maxIndex, Math.floor((map.cx + xMax / map.scale) * factor))
+      const ty0 = Math.max(0, Math.floor((map.cy + yMin / map.scale) * factor))
+      const ty1 = Math.min(maxIndex, Math.floor((map.cy + yMax / map.scale) * factor))
+      return { factor, tx0, tx1, ty0, ty1, count: (tx1 - tx0 + 1) * (ty1 - ty0 + 1) }
+    }
+    let b = bounds(tz)
+    while (tz > 11 && b.count > 72) {
+      tz--
+      b = bounds(tz)
+    }
+    const size = map.scale / b.factor
+    const service = basemap === 'satellite' ? 'World_Imagery' : 'World_Street_Map'
+    const list: { key: string; href: string; x: number; y: number; size: number }[] = []
+    for (let tx = b.tx0; tx <= b.tx1; tx++) {
+      for (let ty = b.ty0; ty <= b.ty1; ty++) {
+        const href = `https://server.arcgisonline.com/ArcGIS/rest/services/${service}/MapServer/tile/${tz}/${ty}/${tx}`
+        list.push({
+          key: `${service}-${tz}-${tx}-${ty}`,
+          href,
+          x: (tx / b.factor - map.cx) * map.scale,
+          y: (ty / b.factor - map.cy) * map.scale,
+          size,
+        })
+      }
+    }
+    return list
+  }, [basemap, map, w, h, view.x, view.y, scale])
+
+  if (!tiles.length) return null
+  return (
+    <g className="tile-layer" pointerEvents="none">
+      {tiles.map((t) =>
+        failed[t.key] ? null : (
+          <image
+            key={t.key}
+            href={t.href}
+            x={t.x}
+            y={t.y}
+            width={t.size + 0.8}
+            height={t.size + 0.8}
+            preserveAspectRatio="none"
+            onError={() => setFailed((prev) => (prev[t.key] ? prev : { ...prev, [t.key]: true }))}
+          />
+        ),
+      )}
+    </g>
+  )
+}
+
 type MapProps = {
   map: MapData
   ds: District[]
+  prevDs?: District[]
   open: (d: District) => void
   hover: string
   setHover: (d: string) => void
 }
 const initial = { x: 0, y: 0, z: 1 }
+
 export function AirMap(props: MapProps) {
   const [big, setBig] = useState(false)
-  const [rates, setRates] = useState(false)
+  const [mode, setMode] = useState<MapMode>('status')
+  const [basemap, setBasemap] = useState<Basemap>('satellite')
+  const hasPrev = !!props.prevDs?.length
+  const effectiveMode: MapMode = !hasPrev && mode === 'delta' ? 'status' : mode
   const tabs = (
-    <div className="mode-tabs" role="group" aria-label="지도 표시">
-      <button aria-pressed={!rates} onClick={() => setRates(false)}>
+    <div className={'mode-tabs ' + (hasPrev ? 'tri' : '')} role="group" aria-label="지도 표시">
+      <button aria-pressed={effectiveMode === 'status'} onClick={() => setMode('status')}>
         점검 상태
       </button>
-      <button aria-pressed={rates} onClick={() => setRates(true)}>
+      <button aria-pressed={effectiveMode === 'rate'} onClick={() => setMode('rate')}>
         실효율
       </button>
+      {hasPrev && (
+        <button aria-pressed={effectiveMode === 'delta'} onClick={() => setMode('delta')}>
+          회차 변화
+        </button>
+      )}
     </div>
   )
   return (
@@ -96,12 +188,14 @@ export function AirMap(props: MapProps) {
           <Maximize />
         </button>
       </div>
-      <MapViewport {...props} rates={rates} />
+      <MapViewport {...props} mode={effectiveMode} basemap={basemap} setBasemap={setBasemap} />
       {big && (
         <Modal title="행정동별 측정망 지도" wide close={() => setBig(false)}>
           {tabs}
           <MapViewport
-            rates={rates}
+            mode={effectiveMode}
+            basemap={basemap}
+            setBasemap={setBasemap}
             {...props}
             open={(d) => {
               setBig(false)
@@ -114,16 +208,26 @@ export function AirMap(props: MapProps) {
     </section>
   )
 }
+
 function MapViewport({
   map,
   ds,
+  prevDs,
   open,
   hover,
   setHover,
-  rates,
+  mode,
+  basemap,
+  setBasemap,
   fullscreen,
   layer,
-}: MapProps & { rates: boolean; fullscreen?: () => void; layer?: Layer }) {
+}: MapProps & {
+  mode: MapMode
+  basemap: Basemap
+  setBasemap: (v: Basemap) => void
+  fullscreen?: () => void
+  layer?: Layer
+}) {
   const [view, setView] = useState(initial)
   const [size, resize] = useState([640, 460])
   const ref = useRef<HTMLDivElement>(null)
@@ -144,13 +248,28 @@ function MapViewport({
     left: w / 2 + view.x + x * scale,
     top: h / 2 + view.y + y * scale,
   })
+  const prevMap = useMemo(() => new Map((prevDs ?? []).map((d) => [d.dong, d])), [prevDs])
+  const deltaOf = (d: District) => {
+    const before = prevMap.get(d.dong)
+    return before ? d.eff - before.eff : 0
+  }
+  const rates = mode === 'rate'
+  const deltaMode = mode === 'delta'
+  const isPhoto = basemap !== 'vector'
   return (
     <div
-      className={'map ' + (fullscreen ? 'bigmap ' : '') + (rates ? 'rates' : '')}
+      className={
+        'map ' +
+        (fullscreen ? 'bigmap ' : '') +
+        (rates ? 'rates ' : '') +
+        (deltaMode ? 'delta-mode ' : '') +
+        'basemap-' +
+        basemap
+      }
       style={{ touchAction: !fullscreen && view.z === 1 ? 'pan-y pinch-zoom' : 'none' }}
       ref={ref}
       onPointerDown={(e) => {
-        if ((e.target as Element).closest('.map-tools,a')) return
+        if ((e.target as Element).closest('.map-tools,.basemap-switch,a')) return
         pointer.current = { sx: e.clientX, sy: e.clientY, x: view.x, y: view.y, moved: false }
       }}
       onPointerMove={(e) => {
@@ -182,45 +301,131 @@ function MapViewport({
           <g className="base-layer">
             <Background map={map} />
           </g>
-          {ds.map((d) => (
+          <TileBackdrop map={map} basemap={basemap} w={w} h={h} view={view} scale={scale} />
+          {ds.map((d) => {
+            const delta = deltaOf(d)
+            const watch = !risk(d) && !!d.extra
+            const areaClass =
+              'area ' +
+              (!layer && mode === 'status' && risk(d)
+                ? 'alert '
+                : !layer && mode === 'status' && watch
+                  ? 'watch '
+                  : '') +
+              (!layer && deltaMode && delta < 0 ? 'drop ' : '') +
+              (hover === d.dong ? 'focus' : '')
+            const fillStyle = rates
+              ? {
+                  fill: 'var(--heat)',
+                  fillOpacity:
+                    hover === d.dong
+                      ? isPhoto
+                        ? 0.78
+                        : 1
+                      : d.priority === null
+                        ? 0
+                        : isPhoto
+                          ? 0.14 + (0.56 * d.eff) / d.reg
+                          : 0.1 + (0.79 * d.eff) / d.reg,
+                }
+              : deltaMode
+                ? {
+                    fill: delta < 0 ? '#f43f5e' : delta > 0 ? '#14b8a6' : '#64748b',
+                    fillOpacity:
+                      hover === d.dong
+                        ? 0.72
+                        : delta < 0
+                          ? Math.min(0.68, 0.24 + Math.abs(delta) * 0.08)
+                          : delta > 0
+                            ? 0.34
+                            : isPhoto
+                              ? 0.14
+                              : 0.18,
+                  }
+                : undefined
+            return (
+              <path
+                key={d.dong}
+                className={areaClass}
+                d={map.areas[d.dong]}
+                style={fillStyle}
+                vectorEffect="non-scaling-stroke"
+                onClick={() => open(d)}
+                onMouseEnter={() => setHover(d.dong)}
+                onMouseLeave={() => setHover('')}
+              />
+            )
+          })}
+          {isPhoto && (
             <path
-              key={d.dong}
-              className={
-                'area ' + (!layer && !rates && risk(d) ? 'alert ' : '') + (hover === d.dong ? 'focus' : '')
-              }
-              d={map.areas[d.dong]}
-              style={
-                rates
-                  ? {
-                      fill: 'var(--heat)',
-                      fillOpacity:
-                        hover === d.dong ? 1 : d.priority === null ? 0 : 0.1 + (0.79 * d.eff) / d.reg,
-                    }
-                  : undefined
-              }
+              d={map.outline}
+              fill="none"
+              stroke="#ffffff"
+              strokeOpacity="0.8"
               vectorEffect="non-scaling-stroke"
-              onClick={() => open(d)}
-              onMouseEnter={() => setHover(d.dong)}
-              onMouseLeave={() => setHover('')}
+              strokeWidth="3.2"
+              pointerEvents="none"
             />
-          ))}
+          )}
           <path
             d={map.outline}
             fill="none"
-            stroke="#537de5"
+            stroke={basemap === 'satellite' ? '#38bdf8' : '#537de5'}
             vectorEffect="non-scaling-stroke"
-            strokeWidth="1.5"
+            strokeWidth={isPhoto ? '1.8' : '1.5'}
             pointerEvents="none"
           />
           {!layer && (
-            <g fill="#365993" pointerEvents="none">
-              <path d="M58 222L75 230H145" fill="none" stroke="#365993" vectorEffect="non-scaling-stroke" />
-              <circle cx="58" cy="222" r={2 / scale} />
+            <g fill={basemap === 'satellite' ? '#ffffff' : '#365993'} pointerEvents="none">
+              <path
+                d="M58 222L75 230H145"
+                fill="none"
+                stroke={basemap === 'satellite' ? '#ffffff' : '#365993'}
+                vectorEffect="non-scaling-stroke"
+                strokeWidth={basemap === 'satellite' ? '1.4' : '1'}
+              />
+              <circle cx="58" cy="222" r={2.2 / scale} />
+            </g>
+          )}
+          {layer?.links && (
+            <g className="facility-links" pointerEvents="none">
+              {layer.links.ambient.map((lk, i) => (
+                <line
+                  key={i}
+                  x1={lk.x1}
+                  y1={lk.y1}
+                  x2={lk.x2}
+                  y2={lk.y2}
+                  className="ambient-link"
+                  vectorEffect="non-scaling-stroke"
+                />
+              ))}
+              {layer.links.active.map((lk, i) => (
+                <g key={i}>
+                  <line
+                    x1={lk.x1}
+                    y1={lk.y1}
+                    x2={lk.x2}
+                    y2={lk.y2}
+                    className={'active-link-halo ' + lk.kind}
+                    vectorEffect="non-scaling-stroke"
+                  />
+                  <line
+                    x1={lk.x1}
+                    y1={lk.y1}
+                    x2={lk.x2}
+                    y2={lk.y2}
+                    className={'active-link ' + lk.kind}
+                    vectorEffect="non-scaling-stroke"
+                  />
+                </g>
+              ))}
             </g>
           )}
         </g>
       </svg>
       {!layer &&
+        !isPhoto &&
         regionLabels
           .filter(([, x, y]) => {
             const pt = at(x, y)
@@ -235,15 +440,30 @@ function MapViewport({
         ds.map((d) => {
           const [x, y] = anchors[d.dong]
           const percent = d.priority === null ? '보류' : Math.round((100 * d.eff) / d.reg) + '%'
+          const delta = deltaOf(d)
+          const watch = !risk(d) && !!d.extra
           const label =
-            d.dong + (rates ? ' 실효율 ' + percent : '') + ' 실효 ' + d.eff + '대 / 등록 ' + d.reg + '대'
+            d.dong +
+            (rates ? ' 실효율 ' + percent : deltaMode ? ' 변화 ' + delta + '대' : '') +
+            ' 실효 ' +
+            d.eff +
+            '대 / 등록 ' +
+            d.reg +
+            '대'
           return (
             <button
               key={d.dong}
               style={at(x, y)}
               aria-label={label}
               className={
-                'map-label ' + (!rates && risk(d) ? 'alert ' : '') + (hover === d.dong ? 'focus' : '')
+                'map-label ' +
+                (mode === 'status' && risk(d)
+                  ? 'alert '
+                  : mode === 'status' && watch
+                    ? 'watch '
+                    : '') +
+                (deltaMode && delta < 0 ? 'drop ' : '') +
+                (hover === d.dong ? 'focus' : '')
               }
               onClick={() => open(d)}
               onMouseEnter={() => setHover(d.dong)}
@@ -253,20 +473,40 @@ function MapViewport({
             >
               {rates ? (
                 percent
+              ) : deltaMode ? (
+                <>
+                  {d.dong}
+                  {delta !== 0 && (
+                    <em className={delta < 0 ? 'down' : 'up'}>
+                      {delta < 0 ? '▼' + Math.abs(delta) : '▲' + delta}
+                    </em>
+                  )}
+                </>
               ) : (
                 <>
-                  {risk(d) && <i />}
+                  {(risk(d) || watch) && <i />}
                   {d.dong}
                 </>
               )}
               {hover === d.dong && (
                 <span className="map-tip">
                   {rates && d.dong + ' · '}실효 {d.eff} / {d.reg}대
+                  {prevMap.has(d.dong) && delta !== 0 ? ` (${delta > 0 ? '+' : ''}${delta})` : ''}
                 </span>
               )}
             </button>
           )
         })}
+      {layer &&
+        layer.links?.active.map((lk, i) => (
+          <span
+            key={i}
+            className={'link-badge ' + lk.kind}
+            style={at((lk.x1 + lk.x2) / 2, (lk.y1 + lk.y2) / 2)}
+          >
+            {lk.label}
+          </span>
+        ))}
       {layer &&
         layer.points.map((point) => {
           const [x, y] = project(map, point)
@@ -275,13 +515,27 @@ function MapViewport({
               key={point.id}
               title={point.label}
               aria-label={point.label}
-              className={'map-pin ' + point.type}
+              className={'map-pin ' + point.type + (point.mismatch ? ' mismatch' : '')}
               style={at(x, y)}
               aria-pressed={layer.active === point.id}
               onClick={() => layer.choose(point.id)}
             />
           )
         })}
+      <div className="basemap-switch" role="group" aria-label="배경 지도 선택">
+        <button aria-pressed={basemap === 'satellite'} onClick={() => setBasemap('satellite')} title="위성 사진">
+          <Satellite size={13} />
+          위성
+        </button>
+        <button aria-pressed={basemap === 'street'} onClick={() => setBasemap('street')} title="상세 지도">
+          <MapIcon size={13} />
+          상세
+        </button>
+        <button aria-pressed={basemap === 'vector'} onClick={() => setBasemap('vector')} title="기본 벡터 지도">
+          <Layers size={13} />
+          기본
+        </button>
+      </div>
       <div className="legend">
         {layer ? (
           <>
@@ -297,6 +551,10 @@ function MapViewport({
               <i />
               측정소
             </span>
+            <span className="legend-mismatch">
+              <i />
+              배정 불일치
+            </span>
           </>
         ) : rates ? (
           <>
@@ -304,13 +562,34 @@ function MapViewport({
             <div className="gradient" />
             <span>100%</span>
           </>
+        ) : deltaMode ? (
+          <>
+            <span className="legend-drop">
+              <i />
+              실효 감소
+            </span>
+            {ds.some((d) => deltaOf(d) > 0) && (
+              <span className="legend-gain">
+                <i />
+                실효 증가
+              </span>
+            )}
+            <span className="legend-same">
+              <i />
+              변동 없음
+            </span>
+          </>
         ) : (
           <>
             <span>
               <i />
               일반
             </span>
-            <span>
+            <span className="legend-watch">
+              <i />
+              추가 검토
+            </span>
+            <span className="legend-alert">
               <i />
               점검 필요
             </span>
@@ -340,30 +619,69 @@ function MapViewport({
         )}
       </div>
       <div className="credit">
-        <a href="https://openfreemap.org/" target="_blank" rel="noreferrer">
-          OpenFreeMap
-        </a>{' '}
-        ©{' '}
-        <a href="https://openmaptiles.org/" target="_blank" rel="noreferrer">
-          OpenMapTiles
-        </a>{' '}
-        ·{' '}
-        <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">
-          © OpenStreetMap
-        </a>{' '}
-        ·{' '}
-        <a href="https://github.com/vuski/admdongkor" target="_blank" rel="noreferrer">
-          SGIS / vuski
-        </a>
+        {basemap === 'satellite' ? (
+          <>
+            Powered by{' '}
+            <a href="https://www.esri.com/" target="_blank" rel="noreferrer">
+              Esri
+            </a>{' '}
+            · Maxar, Earthstar Geographics ·{' '}
+            <a href="https://github.com/vuski/admdongkor" target="_blank" rel="noreferrer">
+              SGIS / vuski
+            </a>
+          </>
+        ) : basemap === 'street' ? (
+          <>
+            Powered by{' '}
+            <a href="https://www.esri.com/" target="_blank" rel="noreferrer">
+              Esri
+            </a>{' '}
+            · HERE, Garmin,{' '}
+            <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">
+              © OpenStreetMap
+            </a>{' '}
+            ·{' '}
+            <a href="https://github.com/vuski/admdongkor" target="_blank" rel="noreferrer">
+              SGIS / vuski
+            </a>
+          </>
+        ) : (
+          <>
+            <a href="https://openfreemap.org/" target="_blank" rel="noreferrer">
+              OpenFreeMap
+            </a>{' '}
+            ©{' '}
+            <a href="https://openmaptiles.org/" target="_blank" rel="noreferrer">
+              OpenMapTiles
+            </a>{' '}
+            ·{' '}
+            <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">
+              © OpenStreetMap
+            </a>{' '}
+            ·{' '}
+            <a href="https://github.com/vuski/admdongkor" target="_blank" rel="noreferrer">
+              SGIS / vuski
+            </a>
+          </>
+        )}
       </div>
     </div>
   )
 }
 
-type Pin = { id: string; label: string; type: string; lon: number; lat: number }
-type Layer = { points: Pin[]; active: string; choose: (key: string) => void }
+type Pin = { id: string; label: string; type: string; lon: number; lat: number; mismatch?: boolean }
+type LinkSeg = { x1: number; y1: number; x2: number; y2: number; kind: 'nearest' | 'observed'; label: string }
+type Layer = {
+  points: Pin[]
+  active: string
+  choose: (key: string) => void
+  links?: {
+    ambient: { x1: number; y1: number; x2: number; y2: number }[]
+    active: LinkSeg[]
+  }
+}
 
-function project(map: MapData, p: Pin) {
+function project(map: MapData, p: { lon: number; lat: number }) {
   const n = 2 ** map.zoom
   return [
     (n * (p.lon / 360 + 0.5) - map.cx) * map.scale,
@@ -386,11 +704,13 @@ export function FacilityMap({
 }) {
   const [visible, show] = useState(false)
   const [key, choose] = useState('')
+  const [basemap, setBasemap] = useState<Basemap>('satellite')
   const points: Pin[] = [
     ...facilities.map((f) => ({
       ...f,
       label: f.name + ' · ' + f.id,
       type: f.type === '초등학교' ? 'school' : 'welfare',
+      mismatch: f.match === '불일치',
     })),
     ...stations.map((p) => ({ ...p, id: p.name, label: p.name + ' 국가측정소', type: 'station' })),
   ]
@@ -398,6 +718,48 @@ export function FacilityMap({
   const selected = facilities.find((f) => f.id === active)
   const observed = selected ? nearestAvailable(selected, s) : undefined
   const reading = s.hourly[active]?.at(-1)
+  const stationByName = useMemo(() => new Map(stations.map((st) => [st.name, st])), [stations])
+  const links = useMemo(() => {
+    const ambient: { x1: number; y1: number; x2: number; y2: number }[] = []
+    for (const f of facilities) {
+      const st = stationByName.get(f.station)
+      if (!st) continue
+      const [x1, y1] = project(map, f)
+      const [x2, y2] = project(map, st)
+      ambient.push({ x1, y1, x2, y2 })
+    }
+    const activeLinks: LinkSeg[] = []
+    if (selected) {
+      const [x1, y1] = project(map, selected)
+      const near = stationByName.get(selected.station)
+      if (near) {
+        const [x2, y2] = project(map, near)
+        activeLinks.push({
+          x1,
+          y1,
+          x2,
+          y2,
+          kind: 'nearest',
+          label: `${near.name} · ${kmText(selected.km)} km`,
+        })
+      }
+      if (observed && observed.name !== selected.station) {
+        const obsStation = stationByName.get(observed.name)
+        if (obsStation) {
+          const [x2, y2] = project(map, obsStation)
+          activeLinks.push({
+            x1,
+            y1,
+            x2,
+            y2,
+            kind: 'observed',
+            label: `관측 ${observed.name} · ${observed.km.toFixed(2)} km`,
+          })
+        }
+      }
+    }
+    return { ambient, active: activeLinks }
+  }, [facilities, map, observed, selected, stationByName])
   return (
     <div className="facility-map">
       <button className="text-btn" aria-expanded={visible} onClick={() => show(!visible)}>
@@ -409,11 +771,13 @@ export function FacilityMap({
           <MapViewport
             map={map}
             ds={s.districts}
-            rates={false}
+            mode="status"
+            basemap={basemap}
+            setBasemap={setBasemap}
             open={() => {}}
             hover=""
             setHover={() => {}}
-            layer={{ points, active, choose }}
+            layer={{ points, active, choose, links }}
           />
           <div className="pin-detail">
             <h3>

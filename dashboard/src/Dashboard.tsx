@@ -13,6 +13,8 @@ import {
   RadioTower,
   Building2,
   Download,
+  TrendingDown,
+  BarChart3,
 } from 'lucide-react'
 import {
   type Survey,
@@ -250,6 +252,245 @@ function Types({ s, go, guide }: { s: Survey; go: Navigate; guide: () => void })
     </section>
   )
 }
+function DistrictCompare({
+  s,
+  prev,
+  open,
+  hover,
+  setHover,
+}: {
+  s: Survey
+  prev?: Survey
+  open: (d: District) => void
+  hover: string
+  setHover: (v: string) => void
+}) {
+  const [view, setView] = useState<'shift' | 'stack'>(prev ? 'shift' : 'stack')
+  const mode = !prev && view === 'shift' ? 'stack' : view
+  const prevMap = new Map((prev?.districts ?? []).map((d) => [d.dong, d]))
+  const maxReg = Math.max(1, ...s.districts.map((d) => Math.max(d.reg, prevMap.get(d.dong)?.reg ?? 0)))
+  const rows = s.districts
+    .map((d) => {
+      const before = prevMap.get(d.dong)
+      const held = d.priority === null || (before ? before.priority === null : false)
+      const beforeEff = before ? before.eff : d.eff
+      const delta = held ? 0 : d.eff - beforeEff
+      const devs = s.devices.filter((v) => v.dong === d.dong)
+      const singleCounts = flags.map((f) => devs.filter((v) => v.flags.length === 1 && v.flags[0] === f).length)
+      const multi = devs.filter((v) => v.flags.length > 1).length
+      const eff = devs.filter((v) => !v.flags.length && !v.pending).length
+      const pending = devs.filter((v) => v.pending).length
+      return { d, beforeEff, delta, held, eff, singleCounts, multi, pending }
+    })
+    .sort((a, b) =>
+      mode === 'shift'
+        ? Number(a.held) - Number(b.held) ||
+          a.delta - b.delta ||
+          a.d.eff / Math.max(1, a.d.reg) - b.d.eff / Math.max(1, b.d.reg) ||
+          a.d.dong.localeCompare(b.d.dong, 'ko')
+        : Number(a.d.priority === null) - Number(b.d.priority === null) ||
+          a.d.eff / Math.max(1, a.d.reg) - b.d.eff / Math.max(1, b.d.reg) ||
+          a.d.eff - b.d.eff ||
+          a.d.dong.localeCompare(b.d.dong, 'ko'),
+    )
+  const droppedCount = rows.filter((r) => !r.held && r.delta < 0).length
+  const gainedCount = rows.filter((r) => !r.held && r.delta > 0).length
+  const netDelta = rows.reduce((sum, r) => sum + (r.held ? 0 : r.delta), 0)
+  const shiftSummary =
+    droppedCount || gainedCount
+      ? [
+          droppedCount ? `${droppedCount}개 동 감소` : '',
+          gainedCount ? `${gainedCount}개 동 증가` : '',
+          `순변화 ${netDelta > 0 ? '+' : ''}${netDelta}대`,
+        ]
+          .filter(Boolean)
+          .join(' · ')
+      : '행정동별 실효 대수 변동 없음'
+  const hasMulti = rows.some((r) => r.multi > 0)
+  const hasPending = rows.some((r) => r.pending > 0)
+  const hasAnomaly = rows.some((r) => r.singleCounts[4] > 0)
+  return (
+    <section className="card compare-card">
+      <div className="card-title">
+        <h2>{mode === 'shift' ? '행정동별 실효 변화' : '행정동별 측정망 구성'}</h2>
+        <span className="muted">
+          {mode === 'shift' ? shiftSummary : '등록 기기 대비 실효·이상 유형 비율(기기당 1회 집계)'}
+        </span>
+        <div className="compare-tabs right" role="group" aria-label="비교 보기">
+          {prev && (
+            <button aria-pressed={mode === 'shift'} onClick={() => setView('shift')}>
+              <TrendingDown size={14} />
+              회차 변화
+            </button>
+          )}
+          <button aria-pressed={mode === 'stack'} onClick={() => setView('stack')}>
+            <BarChart3 size={14} />
+            유형 구성
+          </button>
+        </div>
+      </div>
+      {mode === 'shift' ? (
+        <>
+          <div className="compare-legend">
+            <span>
+              <i className="dot-prev" />
+              {prev!.round}차 실효
+            </span>
+            <span>
+              <i className="dot-curr" />
+              {s.round}차 실효
+            </span>
+            <span>
+              <i className="dot-drop" />
+              감소 구간
+            </span>
+            {gainedCount > 0 && (
+              <span>
+                <i className="dot-gain" />
+                증가 구간
+              </span>
+            )}
+            <span className="muted">오른쪽 눈금 기준 · 최대 {maxReg}대</span>
+          </div>
+          <div className="dumbbell-list">
+            {rows.map(({ d, beforeEff, delta, held }) => {
+              const xPrev = (beforeEff / maxReg) * 100
+              const xCurr = (d.eff / maxReg) * 100
+              const xReg = (d.reg / maxReg) * 100
+              const left = Math.min(xPrev, xCurr)
+              const width = Math.abs(xCurr - xPrev)
+              const tone = held ? 'same' : delta < 0 ? 'drop' : delta > 0 ? 'gain' : 'same'
+              return (
+                <button
+                  key={d.dong}
+                  className={
+                    'dumbbell-row ' +
+                    tone +
+                    (risk(d) ? ' is-risk' : d.extra ? ' is-watch' : '') +
+                    (hover === d.dong ? ' highlight' : '')
+                  }
+                  onMouseEnter={() => setHover(d.dong)}
+                  onMouseLeave={() => setHover('')}
+                  onFocus={() => setHover(d.dong)}
+                  onBlur={() => setHover('')}
+                  onClick={() => open(d)}
+                >
+                  <span className="db-dong">
+                    <strong>{d.dong}</strong>
+                    {risk(d) ? (
+                      <em className="mini-tag risk">우선</em>
+                    ) : d.extra ? (
+                      <em className="mini-tag watch">추가</em>
+                    ) : null}
+                  </span>
+                  <span className="db-track" aria-hidden="true">
+                    <span className="db-cap" style={{ width: xReg + '%' }} />
+                    {!held && width > 0 && (
+                      <span className={'db-span ' + tone} style={{ left: left + '%', width: width + '%' }} />
+                    )}
+                    {!held && <span className="db-dot prev" style={{ left: xPrev + '%' }} />}
+                    {!held && <span className={'db-dot curr ' + tone} style={{ left: xCurr + '%' }} />}
+                  </span>
+                  <span className="db-vals">
+                    <b>{held ? '판정 보류' : `${beforeEff} → ${d.eff}대`}</b>
+                    <small>/{d.reg}</small>
+                  </span>
+                  <span className={'db-delta ' + tone}>
+                    {held ? '보류' : delta < 0 ? `▼ ${Math.abs(delta)}` : delta > 0 ? `▲ ${delta}` : '유지'}
+                  </span>
+                </button>
+              )
+            })}
+          </div>
+        </>
+      ) : (
+        <>
+          <div className="compare-legend">
+            <span>
+              <i style={{ background: 'var(--success)' }} />
+              실효
+            </span>
+            {flags.slice(0, hasAnomaly ? 5 : 4).map((f, i) => (
+              <span key={f}>
+                <i style={{ background: flagColors[i] }} />
+                {formatFlag(f)}
+              </span>
+            ))}
+            {hasMulti && (
+              <span>
+                <i style={{ background: '#6366f1' }} />
+                복합 이상
+              </span>
+            )}
+            {hasPending && (
+              <span>
+                <i style={{ background: '#94a3b8' }} />
+                판정 보류
+              </span>
+            )}
+          </div>
+          <div className="stack-list">
+            {rows.map(({ d, eff, singleCounts, multi, pending }) => {
+              const denom = Math.max(1, d.reg)
+              const detailText = [
+                `실효 ${eff}대`,
+                ...flags
+                  .map((f, i) => (singleCounts[i] ? `${formatFlag(f)} ${singleCounts[i]}대` : ''))
+                  .filter(Boolean),
+                multi ? `복합 이상 ${multi}대` : '',
+                pending ? `판정 보류 ${pending}대` : '',
+              ].join(', ')
+              return (
+                <button
+                  key={d.dong}
+                  aria-label={`${d.dong} 등록 ${d.reg}대 중 ${detailText}`}
+                  title={`${d.dong} · ${detailText}`}
+                  className={'stack-row' + (hover === d.dong ? ' highlight' : '')}
+                  onMouseEnter={() => setHover(d.dong)}
+                  onMouseLeave={() => setHover('')}
+                  onFocus={() => setHover(d.dong)}
+                  onBlur={() => setHover('')}
+                  onClick={() => open(d)}
+                >
+                  <span className="db-dong">
+                    <strong>{d.dong}</strong>
+                    {risk(d) ? (
+                      <em className="mini-tag risk">우선</em>
+                    ) : d.extra ? (
+                      <em className="mini-tag watch">추가</em>
+                    ) : null}
+                  </span>
+                  <span className="stack-bar" aria-hidden="true">
+                    {eff > 0 && <i style={{ width: (eff * 100) / denom + '%', background: 'var(--success)' }} />}
+                    {singleCounts.map(
+                      (c, i) =>
+                        c > 0 && (
+                          <i
+                            key={flags[i]}
+                            style={{ width: (c * 100) / denom + '%', background: flagColors[i] }}
+                          />
+                        ),
+                    )}
+                    {multi > 0 && <i style={{ width: (multi * 100) / denom + '%', background: '#6366f1' }} />}
+                    {pending > 0 && (
+                      <i style={{ width: (pending * 100) / denom + '%', background: '#94a3b8' }} />
+                    )}
+                  </span>
+                  <span className="db-vals">
+                    <b>
+                      {d.eff}/{d.reg}대
+                    </b>
+                    <small>{d.priority === null ? '보류' : pct(d.eff, d.reg)}</small>
+                  </span>
+                </button>
+              )
+            })}
+          </div>
+        </>
+      )}
+    </section>
+  )
+}
 type Props = {
   data: import('./domain').Data
   s: Survey
@@ -341,7 +582,7 @@ export function Dashboard({ s, prev, map, go, guide, data }: Props) {
         }}
       />
       <div className="overview">
-        <AirMap map={map} ds={s.districts} open={open} hover={hover} setHover={setHover} />
+        <AirMap map={map} ds={s.districts} prevDs={prev?.districts} open={open} hover={hover} setHover={setHover} />
         <Types s={s} go={go} guide={guide} />
         <Priority
           key={s.start}
@@ -353,6 +594,7 @@ export function Dashboard({ s, prev, map, go, guide, data }: Props) {
           open={open}
         />
       </div>
+      <DistrictCompare s={s} prev={prev} open={open} hover={hover} setHover={setHover} />
       <Insights s={s} go={go} admin={data.actor.role === 'admin'} />
       <section className="card table-card" id="diagnosis">
         <div className="card-title">

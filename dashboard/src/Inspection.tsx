@@ -51,6 +51,30 @@ function match(d: Device, f: string) {
   if (f === '보류 사유 있음') return !!d.hold
   return f === '전체 판정' || d.flags.map(formatFlag).includes(f)
 }
+function CodeSpark({ codes }: { codes: string }) {
+  const bins = 42
+  const n = codes.length
+  if (!n) return null
+  const cells = Array.from({ length: bins }, (_, b) => {
+    const start = Math.floor((b * n) / bins)
+    const end = Math.max(start + 1, Math.floor(((b + 1) * n) / bins))
+    let hasMiss = false
+    let hasOk = false
+    for (let i = start; i < end; i++) {
+      const ch = codes[i]
+      if (ch === '-') hasMiss = true
+      else if (ch === 'r') hasOk = true
+    }
+    return hasMiss ? '#f43f5e' : hasOk ? '#14b8a6' : 'var(--spark-mute)'
+  })
+  return (
+    <svg className="code-spark" viewBox={`0 0 ${bins * 2} 8`} width="84" height="8" aria-hidden="true">
+      {cells.map((fill, i) => (
+        <rect key={i} x={i * 2} y="1" width="1.6" height="6" rx="0.6" fill={fill} />
+      ))}
+    </svg>
+  )
+}
 export function Devices({ s, prev, q, go }: Props) {
   const [dong, setDong] = useState(q.get('dong') || all)
   const [flag, setFlag] = useState(q.get('flag') || '전체 판정')
@@ -194,7 +218,12 @@ export function Devices({ s, prev, q, go }: Props) {
                     )}
                   </td>
                   <td>{change(d, prev)}</td>
-                  <td>{rate(d, s)}</td>
+                  <td>
+                    <div className="rate-cell">
+                      <span>{rate(d, s)}</span>
+                      <CodeSpark codes={d.codes} />
+                    </div>
+                  </td>
                   <td>{d.silence}분</td>
                   <td>{d.last}</td>
                   <td>
@@ -296,6 +325,59 @@ export function Evidence({ d, s, prev }: { d: Device; s: Survey; prev?: Survey }
   const hourIndex = new Map(s.times.map((t, i) => [t, i]))
   const comparable = hours?.filter(([t]) => hourIndex.has(t)) ?? []
   const hourlyValue = comparable.find(([t]) => t === s.times[pos])?.[1]
+  const stationLine =
+    comparable.length > 1
+      ? comparable
+          .map(([t, v], idx) => `${idx === 0 ? 'M' : 'L'}${scale(hourIndex.get(t)!)},${112 - (104 * v) / max}`)
+          .join(' ')
+      : ''
+  const gapAreas = (() => {
+    if (comparable.length < 2) return []
+    const segments: (readonly [number, number, number])[][] = []
+    let current: (readonly [number, number, number])[] = []
+    let prevIdx = -1
+    for (const [t, v] of comparable) {
+      const idx = hourIndex.get(t)!
+      const obsVal = d.obs[idx]?.[1]
+      const bridgedGap =
+        prevIdx >= 0 && s.intervals.slice(prevIdx, idx).some((kind) => kind === 'gap')
+      if (obsVal == null) {
+        if (current.length >= 2) segments.push(current)
+        current = []
+        prevIdx = -1
+        continue
+      }
+      if (bridgedGap && current.length >= 2) {
+        segments.push(current)
+        current = []
+      }
+      current.push([scale(idx), 112 - (104 * v) / max, 112 - (104 * obsVal) / max] as const)
+      prevIdx = idx
+    }
+    if (current.length >= 2) segments.push(current)
+    return segments.map(
+      (seg) =>
+        'M' +
+        seg.map(([x, yTop]) => `${x},${yTop}`).join(' L') +
+        ' L' +
+        seg
+          .slice()
+          .reverse()
+          .map(([x, , yBot]) => `${x},${yBot}`)
+          .join(' L') +
+        ' Z',
+    )
+  })()
+  const codeRuns = (() => {
+    const runs: { start: number; end: number; code: string }[] = []
+    for (let i = 0; i < d.codes.length; i++) {
+      const code = d.codes[i]
+      const prevRun = runs.at(-1)
+      if (prevRun && prevRun.code === code) prevRun.end = i + 1
+      else runs.push({ start: i, end: i + 1, code })
+    }
+    return runs
+  })()
   return (
     <>
       <div className="row">
@@ -356,7 +438,7 @@ export function Evidence({ d, s, prev }: { d: Device; s: Survey; prev?: Survey }
           </div>
         )}
         <svg
-          viewBox="0 0 560 124"
+          viewBox="0 0 560 144"
           onPointerMove={(e) => {
             const r = e.currentTarget.getBoundingClientRect()
             setPos(
@@ -370,9 +452,20 @@ export function Evidence({ d, s, prev }: { d: Device; s: Survey; prev?: Survey }
             )
           }}
         >
+          <defs>
+            <clipPath id={'bar-clip-' + d.id}>
+              <rect x="0" y="124" width="560" height="12" rx="4" />
+            </clipPath>
+          </defs>
           {[8, 60, 112].map((y) => (
             <line key={y} x1="0" x2="560" y1={y} y2={y} stroke="#dae4ef" strokeDasharray="4 4" />
           ))}
+          {gapAreas.map((area, i) => (
+            <path key={i} d={area} fill="#f97316" fillOpacity="0.14" />
+          ))}
+          {stationLine && (
+            <path fill="none" d={stationLine} stroke="#f97316" strokeWidth="1.8" strokeDasharray="5 3" />
+          )}
           <path fill="none" d={points(2)} stroke="#14b69e" strokeWidth="2" />
           <path fill="none" d={points(1)} stroke="#4066ec" strokeWidth="2" />
           {comparable.map(([t, v]) => (
@@ -380,8 +473,8 @@ export function Evidence({ d, s, prev }: { d: Device; s: Survey; prev?: Survey }
               key={t}
               cx={scale(hourIndex.get(t)!)}
               cy={112 - (104 * v) / max}
-              r="4"
-              fill="#ec803d"
+              r="3.8"
+              fill="#f97316"
               stroke="white"
             >
               <title>
@@ -389,7 +482,27 @@ export function Evidence({ d, s, prev }: { d: Device; s: Survey; prev?: Survey }
               </title>
             </circle>
           ))}
-          <line x1={scale(pos)} x2={scale(pos)} y1="0" y2="115" stroke="#5b6780" />
+          <g className="barcode-strip" clipPath={`url(#bar-clip-${d.id})`} aria-hidden="true">
+            <rect x="0" y="124" width="560" height="12" fill="var(--spark-bg)" />
+            {codeRuns.map((run, i) => {
+              const x1 = scale(run.start)
+              const x2 = scale(run.end)
+              const w = Math.min(560 - x1, Math.max(1.5, x2 - x1))
+              const fill = run.code === 'r' ? '#14b8a6' : run.code === '-' ? '#f43f5e' : 'var(--spark-mute)'
+              return (
+                <rect
+                  key={i}
+                  x={x1}
+                  y="124"
+                  width={Math.max(0, w)}
+                  height="12"
+                  fill={fill}
+                  fillOpacity={run.code === 'x' ? 0.55 : 0.88}
+                />
+              )
+            })}
+          </g>
+          <line x1={scale(pos)} x2={scale(pos)} y1="0" y2="140" stroke="#5b6780" />
           {d.obs[pos] &&
             [1, 2].map((k) => (
               <circle
@@ -401,6 +514,26 @@ export function Evidence({ d, s, prev }: { d: Device; s: Survey; prev?: Survey }
               />
             ))}
         </svg>
+        <div className="barcode-legend" aria-hidden="true">
+          <span>
+            <i style={{ background: '#14b8a6' }} />
+            갱신
+          </span>
+          <span>
+            <i style={{ background: '#f43f5e' }} />
+            무갱신
+          </span>
+          <span>
+            <i style={{ background: '#94a3b8' }} />
+            제외
+          </span>
+          {comparable.length > 0 && (
+            <span>
+              <i style={{ background: '#f97316' }} />
+              국가측정소 괴리
+            </span>
+          )}
+        </div>
         <input
           type="range"
           min="0"
