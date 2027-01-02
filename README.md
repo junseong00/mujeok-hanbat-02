@@ -1,4 +1,4 @@
-<h1 align="center"><img src="dashboard/public/air.svg" width="42" height="38" alt=""> 유성에어 v4</h1>
+<h1 align="center"><img src="dashboard/public/air.svg" width="42" height="38" alt=""> 유성에어</h1>
 
 <p align="center">
   <strong>대전광역시 유성구 미세먼지 측정망 점검 대시보드</strong><br>
